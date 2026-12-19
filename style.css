@@ -1144,3 +1144,61 @@ a { color: var(--accent-dark); -webkit-touch-callout: none; }
   #countdown.small, #jail-info { top: calc(112px + var(--sat)); }
   #toast { top: calc(176px + var(--sat)); }
 }
+
+/* 探索モードの「飛ぶ」ボタン（スマホ） */
+#btn-fly {
+  position: absolute;
+  right: calc(124px + var(--sar));
+  bottom: calc(112px + var(--sab));
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.75);
+  background: rgba(20, 26, 36, 0.55);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 900;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 3;
+}
+#btn-fly.on { background: rgba(80, 170, 255, 0.9); box-shadow: 0 0 16px rgba(80, 170, 255, 0.75); }
+@media (max-width: 560px) {
+  #btn-fly { right: calc(36px + var(--sar)); bottom: calc(206px + var(--sab)); }
+}
+@media (max-height: 460px) {
+  #btn-fly { width: 56px; height: 56px; right: calc(104px + var(--sar)); bottom: calc(88px + var(--sab)); }
+}
+/* Alt でカーソルを出している時 */
+body.cursor-free #crosshair { opacity: 0.35; }
+
+/* 位置が送信された時の赤いふち */
+#reveal-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 0 6px rgba(255, 40, 40, 0.9), inset 0 0 90px 30px rgba(255, 0, 0, 0.45);
+  transition: opacity 0.25s;
+  z-index: 2;
+}
+#reveal-fx.on { opacity: 1; animation: revealBlink 0.5s ease-in-out 3; }
+@keyframes revealBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+#reveal-warn {
+  position: absolute;
+  left: 50%;
+  top: calc(176px + var(--sat));
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(150, 10, 10, 0.82);
+  border: 2px solid rgba(255, 90, 90, 0.9);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+@media (max-width: 560px) { #reveal-warn { top: calc(300px + var(--sat)); font-size: 12px; } }
+@media (max-height: 460px) { #reveal-warn { top: calc(226px + var(--sat)); font-size: 12px; } }

@@ -1739,10 +1739,10 @@ function rasterVoidsAndSpecial() {
       const H = floorHoles(f);
       for (const k of ['n', 's', 'w', 'p', 'e']) for (const h of H[k]) rasterPoly(f, h.pts, C_VOID, null);
     }
-    // エスカレーター（レーン部分）
+    // エスカレーター（レーン部分）。下の階の床から見て、天井（エスカレーターの裏）が頭より高い所はくぐって歩ける
     for (const s of ESC_SITES) {
       const pts = [escPt(s, 0, -ESC_HW), escPt(s, ESC_LEN, -ESC_HW), escPt(s, ESC_LEN, ESC_HW), escPt(s, 0, ESC_HW)];
-      rasterPoly(f, pts, C_ESC, null);
+      rasterEsc(f, s, pts);
     }
     // エレベーター
     for (const ev of EV_SITES) {
@@ -1761,7 +1761,9 @@ function rasterVoidsAndSpecial() {
       rasterCircle(0, PLAZA.cx, PLAZA.cz, 6.3, C_SOLID, null);
       rasterRect(0, 188, 43.4, 192, 44.6, C_SOLID, null, 'c');
       rasterRect(0, 188, 63.4, 192, 64.6, C_SOLID, null, 'c');
-      rasterRect(0, 204.0, 33.2, 213.05, 36.25, C_SOLID, null, 'c');
+      // インフォメーション：背面パネルとカーブしたカウンターだけ（中の通路は歩ける）
+      rasterRect(0, 203.95, 33.2, 213.05, 33.6, C_SOLID, null, 'c');
+      rasterArc(0, INFO.cx, INFO.cz, INFO.R - 0.68, INFO.R + 0.08, INFO.a0 - 1, INFO.a1 + 1);
       rasterRect(0, 213.55, 36.25, 214.45, 36.55, C_SOLID, null, 'k');
       rasterRect(0, 202.55, 36.25, 203.45, 36.55, C_SOLID, null, 'k');
     } else {
@@ -1770,6 +1772,86 @@ function rasterVoidsAndSpecial() {
     // 中央ブロックの植え込み
     rasterPoly(f, [[100, 32], [117, 32], [117, 50], [116.36, 50]], C_SOLID, Z_PLANT);
     rasterPoly(f, [[123.64, 58], [140, 58], [140, 76]], C_SOLID, Z_PLANT);
+  }
+}
+
+// ---- 映画館（3F西）の床の高さ：段々の客席・スロープの通路（それ以外の場所は0） ----
+const CIN = {
+  f: 2, h: 1.8,
+  rooms: [[-13.6, 5], [5, 24], [24, 43], [43, 62]],     // 大きいスクリーン（z の範囲）
+  rowX0: 10, rowDX: 2.2, rowN: 13, stepX0: 8.65, backX: 37.25,
+  small: [[46.1, 57.9], [58.1, 69.8]],                  // 小さいスクリーン（x の範囲）
+  sRowZ0: -6, sRowDZ: 2.1, sRowN: 5, sStepZ0: -7.3, sBackZ: 3.2,
+  cx0: 42.2, cx1: 45.9, gateZ: 31, gates: [29.5, 30.85, 32.2],
+  baffles: [[-8, true], [-2, false], [14, true], [17.5, false], [47, true], [52, false]],
+};
+function cinStepBig(x) {
+  if (x < CIN.stepX0) return 0;
+  const k = Math.floor((x - CIN.stepX0) / CIN.rowDX);
+  return k >= CIN.rowN ? CIN.h : (k + 1) * CIN.h / (CIN.rowN + 1);
+}
+function cinStepSmall(z) {
+  if (z < CIN.sStepZ0) return 0;
+  const k = Math.floor((z - CIN.sStepZ0) / CIN.sRowDZ);
+  return k >= CIN.sRowN ? CIN.h : (k + 1) * CIN.h / (CIN.sRowN + 1);
+}
+function cinRamp(z) { const t = clamp((Math.abs(z - CIN.gateZ) - 2) / 5, 0, 1); return CIN.h * t * t * (3 - 2 * t); }
+// その場所の床が、階の床からどれだけ高いか
+function floorOff(f, x, z) {
+  if (f !== CIN.f || x > 69.9 || x < 0.2 || z < -13.9 || z > 62.1) return 0;
+  if (x < 42.1) return cinStepBig(x);          // 大きいスクリーン
+  if (x < 46.0) return cinRamp(z);             // たての通路（ゲートから両側へ上がる）
+  if (z < 8.1) return cinStepSmall(z);         // 小さいスクリーン
+  if (z < 11.7) return CIN.h;                  // 横の通路
+  return 0;                                    // ロビー
+}
+// 映画館の明るさ：ロビーは明るく、通路は暗め、客席は座席が見えるくらい
+function cinLight(x, z) {
+  if (x >= 46.0 && z >= 11.7) return [1.25, 1.28];
+  if (x >= 42.1 || z < -13.7) return [0.92, 1.02];
+  return [1.15, 1.4];
+}
+
+// エスカレーターのレーンを塗る。裏側の高さが ESC_CLEAR 以上ある所は、下の階の床のまま（歩ける）
+const ESC_CLEAR = 2.05;
+function rasterEsc(f, s, pts) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+  const i0 = Math.max(0, Math.floor((x0 - GX0) / CELL)), i1 = Math.min(GW - 1, Math.floor((x1 - GX0) / CELL));
+  const k0 = Math.max(0, Math.floor((z0 - GZ0) / CELL)), k1 = Math.min(GH - 1, Math.floor((z1 - GZ0) / CELL));
+  const g = GRID[f];
+  const rise = f < FLOORS - 1 ? LEVEL[f + 1] - LEVEL[f] : 0;
+  for (let k = k0; k <= k1; k++) {
+    const cz = GZ0 + (k + 0.5) * CELL;
+    for (let i = i0; i <= i1; i++) {
+      const cx = GX0 + (i + 0.5) * CELL;
+      if (!pip(cx, cz, pts)) continue;
+      const id = k * GW + i;
+      if (rise > 0 && g[id] === C_WALK) {
+        const dx = cx - s.sx, dz = cz - s.sz, p = dx * s.ux + dz * s.uz;
+        // 裏側の高さ＝ステップの高さ − 1.0m（骨組みの厚さ）
+        const top = p <= ESC_FLAT ? 0 : p >= ESC_LEN - ESC_FLAT ? rise : ((p - ESC_FLAT) / (ESC_LEN - 2 * ESC_FLAT)) * rise;
+        if (top - 1.0 >= ESC_CLEAR && p < ESC_LEN - 0.05) continue;
+      }
+      g[id] = C_ESC;
+    }
+  }
+}
+// 円弧の帯（カーブしたカウンターなど）を塗る。角度は度
+function rasterArc(f, cx, cz, ri, ro, a0, a1) {
+  const i0 = Math.max(0, Math.floor((cx - ro - GX0) / CELL)), i1 = Math.min(GW - 1, Math.floor((cx + ro - GX0) / CELL));
+  const k0 = Math.max(0, Math.floor((cz - ro - GZ0) / CELL)), k1 = Math.min(GH - 1, Math.floor((cz + ro - GZ0) / CELL));
+  for (let k = k0; k <= k1; k++) {
+    const z = GZ0 + (k + 0.5) * CELL;
+    for (let i = i0; i <= i1; i++) {
+      const x = GX0 + (i + 0.5) * CELL;
+      const r = Math.hypot(x - cx, z - cz);
+      if (r < ri || r > ro) continue;
+      let a = Math.atan2(z - cz, x - cx) * 180 / Math.PI;
+      if (a < 0) a += 360;
+      if (a < a0 || a > a1) continue;
+      GRID[f][k * GW + i] = C_SOLID;
+    }
   }
 }
 
@@ -2601,7 +2683,7 @@ function buildFixtures(B, f, fx, doRaster) {
       if (doRaster && o.block) rasterFixtureRect(f, o.x0, o.z0, o.x1, o.z1);
     } else if (o.t === 'lathe') {
       latheW(B, o.mat, f, o.x, o.z, lift(o.prof), o.seg, o.col, o);
-      if (doRaster && o.block) rasterRect(f, o.x - o.rmax * 0.85, o.z - o.rmax * 0.85, o.x + o.rmax * 0.85, o.z + o.rmax * 0.85, C_SOLID, null, o.rmax < 0.2 ? 'k' : 'c');
+      if (doRaster && o.block) rasterRound(f, o.x, o.z, o.rmax);
     } else if (o.t === 'tube') {
       tubeW(B, o.mat, f, o.pts.map((p) => [p[0], p[1] + y0, p[2]]), o.r, o.seg, o.col);
     } else if (o.t === 'ext') {
@@ -2611,7 +2693,7 @@ function buildFixtures(B, f, fx, doRaster) {
       if (doRaster) rasterFixtureRect(f, o.x0, o.z0, o.x1, o.z1);
     } else if (o.t === 'cyl') {
       cylinder(B, 'lam', f, o.x, o.z, o.r, y0 + o.y0, y0 + o.y1, o.seg, o.col, true);
-      if (doRaster && o.block) rasterRect(f, o.x - o.r * 0.85, o.z - o.r * 0.85, o.x + o.r * 0.85, o.z + o.r * 0.85, C_SOLID, null, o.r < 0.2 ? 'k' : 'c');
+      if (doRaster && o.block) rasterRound(f, o.x, o.z, o.r);
     } else if (o.t === 'prod' || o.t === 'scr') {
       const yy0 = y0 + o.y0, yy1 = y0 + o.y1;
       if (o.dir === '+y') { if (o.t === 'prod') prodTop(B, f, o.x0, o.z0, o.x1, o.z1, yy1 + 0.006, o.reg, o.tint); continue; }
@@ -2683,13 +2765,18 @@ function prodDeco(B, f, ax, az, bx, bz, y0, y1, nx, nz, reg) {
   }
   piece(0, L, -0.012, 0.02, y1, y1 + 0.02, lip);
 }
+// 丸い什器は丸く塗る（四角だと角のまわりを歩けない）。細いものは少しでも重なれば塗る
+function rasterRound(f, x, z, r) {
+  if (r < 0.2) rasterRect(f, x - r * 0.85, z - r * 0.85, x + r * 0.85, z + r * 0.85, C_SOLID, null, 'k');
+  else rasterCircle(f, x, z, r * 0.96, C_SOLID, null);
+}
 function rasterFixtures(f, fx) {
   for (const o of fx) {
     if ((o.t === 'box' || o.t === 'rbox') && o.block) rasterFixtureRect(f, o.x0, o.z0, o.x1, o.z1);
     else if (o.t === 'hit') rasterFixtureRect(f, o.x0, o.z0, o.x1, o.z1);
     else if (o.t === 'ext' && o.hit) rasterFixtureRect(f, o.hit[0], o.hit[1], o.hit[2], o.hit[3]);
-    else if (o.t === 'cyl' && o.block) rasterRect(f, o.x - o.r * 0.85, o.z - o.r * 0.85, o.x + o.r * 0.85, o.z + o.r * 0.85, C_SOLID, null, o.r < 0.2 ? 'k' : 'c');
-    else if (o.t === 'lathe' && o.block) rasterRect(f, o.x - o.rmax * 0.85, o.z - o.rmax * 0.85, o.x + o.rmax * 0.85, o.z + o.rmax * 0.85, C_SOLID, null, o.rmax < 0.2 ? 'k' : 'c');
+    else if (o.t === 'cyl' && o.block) rasterRound(f, o.x, o.z, o.r);
+    else if (o.t === 'lathe' && o.block) rasterRound(f, o.x, o.z, o.rmax);
   }
 }
 
@@ -3196,46 +3283,189 @@ function anchorGame(c, a) {
   c.box(52, 36, 56, 40, 0, 1.05, 0x2a1d44, { top: 0xffd23f, mat: 'plastic' });
   c.box(52, 36, 56, 36.1, 1.05, 2.4, 0x3fd2ff, { mat: 'glow', block: false });
 }
+// 映画館（3F西）
+//  ロビー（明るい・券売機・ポップコーン売り場）→ 入場ゲート → 両側へ上がるスロープの通路（折れ曲がって迷路っぽい）
+//  → 各スクリーンの入口（ドアなし）→ うしろが高く、スクリーンに向かって段々に下がる客席
 function anchorCinema(c, a) {
   c.reserve(54, 18, 71, 34);
   c.reserve(52, 50, 71, 56.5);
-  const wc = 0x2e2a36;
-  // 大きいスクリーン4つ（西側）
-  const rooms = [[-13.6, 5], [5, 24], [24, 43], [43, 62]];
-  rooms.forEach(([z0, z1], i) => {
+  const wc = 0x2e2a36, H = CIN.h, carpet = 0x4a1620, aisle = 0x3a1a22;
+  // ===== 大きいスクリーン4つ（西側）=====
+  CIN.rooms.forEach(([z0, z1], i) => {
+    // 入口のある壁（通路の床が上がっているので、入口の上の壁も高くする）
     c.box(42, z0, 42.2, z1 - 3.4, 0, 5.0, wc, { force: true });
     c.box(42, z1 - 1.4, 42.2, z1, 0, 5.0, wc, { force: true });
-    c.box(42, z1 - 3.4, 42.2, z1 - 1.4, 2.4, 5.0, wc, { block: false });
-    if (i < rooms.length - 1) c.box(0.2, z1 - 0.1, 42, z1 + 0.1, 0, 5.0, wc, { force: true });
+    c.box(42, z1 - 3.4, 42.2, z1 - 1.4, H + 2.5, 5.0, wc, { block: false });
+    if (i < CIN.rooms.length - 1) c.box(0.2, z1 - 0.1, 42, z1 + 0.1, 0, 5.0, wc, { force: true });
+    // スクリーン（黒いふち＋画面）
+    c.box(0.2, z0 + 1.3, 0.26, z1 - 1.3, 0.5, 4.6, 0x101014, { block: false });
     c.scr(0.25, z0 + 1.5, 0.3, z1 - 1.5, 0.9, 4.2, 3, '+x');
-    c.box(0.2, z0 + 1.3, 0.26, z1 - 1.3, 0.7, 4.4, 0x101014, { block: false });
-    for (let x = 10; x <= 37; x += 2.2) {
-      if (!c.solid(x, z0 + 2.4, x + 0.85, z1 - 2.4, { force: true })) continue;
-      cinemaRow(c, x, x + 0.85, z0 + 2.4, z1 - 2.4, 0x7a1e2a, false);
+    // 段（じゅうたん）と、段の前の足もとライト
+    const za = z0 + 0.1, zb = z1 - 0.1;
+    for (let k = 0; k < CIN.rowN; k++) {
+      const xa = CIN.stepX0 + CIN.rowDX * k, hk = (k + 1) * H / (CIN.rowN + 1);
+      c.box(xa, za, xa + CIN.rowDX, zb, 0, hk, carpet, { block: false, mat: 'fabric' });
+      for (const zz of [z0 + 0.7, z0 + 1.9, z1 - 1.9, z1 - 0.7]) c.box(xa - 0.025, zz - 0.14, xa + 0.01, zz + 0.14, hk - 0.075, hk - 0.03, 0xffc46b, { block: false, mat: 'glow' });
     }
-    c.sign(CINEMA_SIGNS[i], 42.25, z1 - 3.3, 42.3, z1 - 1.5, 2.75, 0.45, '+x');
+    // うしろの通路（入口のある高い所）と手すり
+    c.box(CIN.backX, za, 42, zb, 0, H, carpet, { block: false, mat: 'fabric' });
+    cinRail(c, CIN.backX - 0.03, z0 + 2.4, CIN.backX + 0.03, z1 - 2.4, H);
+    // 客席（段の高さぶん持ち上げる）
+    for (let k = 0; k < CIN.rowN; k++) {
+      const x = CIN.rowX0 + CIN.rowDX * k;
+      if (!c.solid(x, z0 + 2.4, x + 0.85, z1 - 2.4, { force: true })) continue;
+      const n0 = c.fx.length;
+      cinemaRow(c, x, x + 0.85, z0 + 2.4, z1 - 2.4, 0xb02a3c, false);
+      liftFx(c.fx, n0, (k + 1) * H / (CIN.rowN + 1));
+    }
+    // 壁のやわらかいライト・非常口の緑のランプ
+    for (let x = 4; x < 40; x += 6) {
+      c.box(x, z0 + 0.1, x + 0.6, z0 + 0.18, 3.0, 3.35, 0xffb070, { block: false, mat: 'glow' });
+      c.box(x, z1 - 0.18, x + 0.6, z1 - 0.1, 3.0, 3.35, 0xffb070, { block: false, mat: 'glow' });
+    }
+    c.box(41.85, z1 - 3.0, 41.98, z1 - 1.8, H + 2.55, H + 2.8, 0x22dd66, { block: false, mat: 'glow' });
+    // 天井（暗い板）
+    c.box(0.2, z0 + 0.1, 42, z1 - 0.1, 4.93, 4.97, 0x14121a, { block: false });
+    // スクリーン番号（通路側、入口の上）
+    c.sign(CINEMA_SIGNS[i], 42.25, z1 - 3.3, 42.3, z1 - 1.5, H + 2.75, 0.4, '+x');
   });
   c.box(0.2, 62, 42, 70, 0, 5.0, wc, { force: true });
-  // 小さいスクリーン2つ（北東）
+  // ===== 小さいスクリーン2つ（北東）=====
   c.box(45.9, -13.8, 46.1, 8, 0, 5.0, wc, { force: true });
-  for (const [x0, x1, dx, k] of [[46, 57.9, 48, 4], [58.1, 69.8, 66, 5]]) {
+  CIN.small.forEach(([x0, x1], j) => {
+    const dx = j === 0 ? 48 : 66, k = 4 + j;
     c.box(x0, 8, dx, 8.2, 0, 5.0, wc, { force: true });
     c.box(dx + 1.8, 8, x1, 8.2, 0, 5.0, wc, { force: true });
-    c.box(dx, 8, dx + 1.8, 8.2, 2.4, 5.0, wc, { block: false });
+    c.box(dx, 8, dx + 1.8, 8.2, H + 2.5, 5.0, wc, { block: false });
+    c.box(x0 + 0.8, -13.62, x1 - 0.8, -13.58, 0.6, 4.0, 0x101014, { block: false });
     c.scr(x0 + 1, -13.6, x1 - 1, -13.55, 0.9, 3.8, 3, '+z');
-    for (let z = -6; z <= 4; z += 2.1) {
+    for (let r = 0; r < CIN.sRowN; r++) {
+      const za = CIN.sStepZ0 + CIN.sRowDZ * r, hr = (r + 1) * H / (CIN.sRowN + 1);
+      c.box(x0 + 0.05, za, x1 - 0.05, za + CIN.sRowDZ, 0, hr, carpet, { block: false, mat: 'fabric' });
+      for (const xx of [x0 + 0.6, x1 - 0.6]) c.box(xx - 0.14, za - 0.025, xx + 0.14, za + 0.01, hr - 0.075, hr - 0.03, 0xffc46b, { block: false, mat: 'glow' });
+      const z = CIN.sRowZ0 + CIN.sRowDZ * r;
       if (!c.solid(x0 + 1.4, z, x1 - 1.4, z + 0.8, { force: true })) continue;
-      cinemaRow(c, x0 + 1.4, x1 - 1.4, z, z + 0.8, 0x7a1e2a, true);
+      const n0 = c.fx.length;
+      cinemaRow(c, x0 + 1.4, x1 - 1.4, z, z + 0.8, 0xb02a3c, true);
+      liftFx(c.fx, n0, hr);
     }
-    c.sign(CINEMA_SIGNS[k], dx, 8.25, dx + 1.8, 8.3, 2.75, 0.45, '+z');
-  }
+    c.box(x0 + 0.05, CIN.sBackZ, x1 - 0.05, 8, 0, H, carpet, { block: false, mat: 'fabric' });
+    cinRail(c, x0 + 1.4, CIN.sBackZ - 0.03, x1 - 1.4, CIN.sBackZ + 0.03, H);
+    c.box(x0 + 0.1, -13.7, x1 - 0.1, 7.9, 4.93, 4.97, 0x14121a, { block: false });
+    c.box(dx + 0.3, 7.82, dx + 1.5, 7.95, H + 2.55, H + 2.8, 0x22dd66, { block: false, mat: 'glow' });
+    c.sign(CINEMA_SIGNS[k], dx, 8.25, dx + 1.8, 8.3, H + 2.75, 0.4, '+z');
+  });
   c.box(57.9, -13.8, 58.1, 8, 0, 5.0, wc, { force: true });
-  // ロビー
-  c.box(61, 38, 67.5, 46, 0, 1.1, 0x1c1c1c, { top: 0xd9cbb3 });
-  c.scr(69.7, 38.5, 69.85, 45.5, 2.0, 3.2, 2, '-x');
+  // ===== 通路：入場ゲートから北と南へスロープで上がる。ところどころ壁が出っぱって折れ曲がる =====
+  const cx0 = CIN.cx0, cx1 = CIN.cx1;
+  c.box(45.9, 11.6, 46.1, CIN.gateZ - 1.5, 0, 5.0, wc, { force: true });   // ロビーとの仕切り（北）
+  c.box(45.9, CIN.gateZ + 1.5, 46.1, 62.2, 0, 5.0, wc, { force: true });   // 同（南）
+  c.box(45.9, CIN.gateZ - 1.5, 46.1, CIN.gateZ + 1.5, 2.8, 5.0, wc, { block: false });   // ゲートの上の壁
+  c.box(46.1, 11.6, 69.8, 11.8, 0, 5.0, wc, { force: true });             // 横の通路とロビーの仕切り
+  c.box(cx0, 62, cx1, 62.2, 0, 5.0, wc, { force: true });                 // 通路の南の端
+  for (const [z, west] of CIN.baffles) {
+    const xa = west ? cx0 : cx1 - 2.1, xb = west ? cx0 + 2.1 : cx1;
+    c.box(xa, z - 0.1, xb, z + 0.1, 0, 5.0, wc, { force: true });
+  }
+  // 床（スロープの所は細かく分ける）
+  c.box(cx0, -13.6, cx1, CIN.gateZ - 7, 0, H, aisle, { block: false, mat: 'fabric' });
+  c.box(cx0, CIN.gateZ + 7, cx1, 62, 0, H, aisle, { block: false, mat: 'fabric' });
+  for (let z = CIN.gateZ - 7; z < CIN.gateZ + 7 - 1e-3; z += 0.25) {
+    const h = cinRamp(z + 0.125);
+    if (h > 0.01) c.box(cx0, z, cx1, z + 0.25, 0, h, aisle, { block: false, mat: 'fabric' });
+  }
+  c.box(46.1, 8.2, 69.8, 11.6, 0, H, aisle, { block: false, mat: 'fabric' });
+  // 足もとの明かり（壁ぞいの細い光の線。スロープでは段に分ける）
+  const strip = (x0, z0, x1, z1, y) => c.box(x0, z0, x1, z1, y, y + 0.05, 0xff9a4a, { block: false, mat: 'glow' });
+  for (const [za, zb] of [[-13.4, CIN.gateZ - 7], [CIN.gateZ + 7, 61.8]]) { strip(cx0 + 0.02, za, cx0 + 0.07, zb, H + 0.12); strip(cx1 - 0.07, za, cx1 - 0.02, zb, H + 0.12); }
+  for (let z = CIN.gateZ - 7; z < CIN.gateZ + 7 - 1e-3; z += 1) {
+    const y = cinRamp(z + 0.5) + 0.12;
+    strip(cx0 + 0.02, z + 0.1, cx0 + 0.07, z + 0.9, y);
+    if (Math.abs(z + 0.5 - CIN.gateZ) > 2) strip(cx1 - 0.07, z + 0.1, cx1 - 0.02, z + 0.9, y);
+  }
+  strip(46.2, 8.22, 69.7, 8.27, H + 0.12); strip(46.2, 11.53, 69.7, 11.58, H + 0.12);
+  // 通路の天井（暗い板＋小さなダウンライト）とポスター
+  c.box(cx0, -13.6, cx1, 62, 4.93, 4.97, 0x1b1820, { block: false });
+  c.box(46.1, 8.2, 69.8, 11.6, 4.93, 4.97, 0x1b1820, { block: false });
+  for (let z = -11; z < 61; z += 4) c.box(43.85, z, 44.25, z + 0.4, 4.89, 4.93, 0xffe2b0, { block: false, mat: 'glow' });
+  for (let x = 48; x < 69; x += 4) c.box(x, 9.7, x + 0.4, 10.1, 4.89, 4.93, 0xffe2b0, { block: false, mat: 'glow' });
+  for (const z of [-12.5, 4.6, 43, 55]) c.scr(45.85, z, 45.9, z + 2.2, H + 0.7, H + 2.4, 3, '-x');
+  // ===== 入場ゲート（ロビーから通路へ）=====
+  for (const z of CIN.gates) {
+    c.box(46.5, z, 47.6, z + 0.3, 0, 1.0, 0xd9dde3, { force: true });
+    c.box(46.5, z, 47.6, z + 0.3, 1.0, 1.04, 0x2fd06a, { block: false, mat: 'glow' });
+  }
+  c.box(48.4, 26.4, 49.6, 28.2, 0, 1.05, 0x1c1c1c, { top: 0xd9cbb3 });
+  c.sign(CINEMA_SIGNS[6], 46.15, CIN.gateZ - 1.4, 46.2, CIN.gateZ + 1.4, 3.3, 0.5, '+x');
+  // ===== ロビー：明るい木の床・暖かい天井の明かり（トイレの所はよける）=====
+  const WCR = [56, 56, 68, 68];
+  const lobbyRects = [[46.1, 11.8, 69.8, WCR[1]], [46.1, WCR[1], WCR[0], 70], [WCR[2], WCR[1], 69.8, 70], [WCR[0], WCR[3], WCR[2], 70]];
+  // ロビー側の壁は明るい木のパネル張り（ゲートの所はあける）
+  const clad = 0xa47c58;
+  c.box(46.1, 11.8, 46.115, CIN.gateZ - 1.5, 0, 4.93, clad, { block: false, mat: 'wood' });
+  c.box(46.1, CIN.gateZ + 1.5, 46.115, 62.2, 0, 4.93, clad, { block: false, mat: 'wood' });
+  c.box(46.1, CIN.gateZ - 1.5, 46.115, CIN.gateZ + 1.5, 2.8, 4.93, clad, { block: false, mat: 'wood' });
+  c.box(46.115, 11.8, 69.8, 11.815, 0, 4.93, clad, { block: false, mat: 'wood' });
+  c.box(69.785, 11.8, 69.8, 21, 0, 4.93, clad, { block: false, mat: 'wood' });
+  c.box(69.785, 31, 69.8, 69.97, 0, 4.93, clad, { block: false, mat: 'wood' });
+  c.box(69.785, 21, 69.8, 31, 3.6, 4.93, clad, { block: false, mat: 'wood' });
+  c.box(46.115, 69.955, 56, 69.97, 0, 4.93, clad, { block: false, mat: 'wood' });
+  c.box(68, 69.955, 69.785, 69.97, 0, 4.93, clad, { block: false, mat: 'wood' });
+  for (const [x0, z0, x1, z1] of lobbyRects) {
+    c.box(x0, z0, x1, z1, 0, 0.015, 0xb48a5e, { block: false, mat: 'wood' });
+    c.box(x0, z0, x1, z1, 4.93, 4.97, 0xe8dcc8, { block: false });
+  }
+  for (let x = 48; x < 69; x += 4) for (let z = 14; z < 69; z += 4) {
+    if (x > WCR[0] - 0.5 && x < WCR[2] + 0.5 && z > WCR[1] - 0.5 && z < WCR[3] + 0.5) continue;
+    c.box(x, z, x + 0.4, z + 0.4, 4.89, 4.93, 0xfff2d8, { block: false, mat: 'glow' });
+  }
+  // チケット券売機（仕切りの壁ぞい）
   for (let z = 12; z < 26; z += 2.2) if (c.box(46.5, z, 47.3, z + 1.2, 0, 1.6, 0xeeeeee)) c.scr(47.3, z + 0.1, 47.35, z + 1.1, 1.0, 1.5, 0, '+x');
+  c.sign(CINEMA_SIGNS[7], 46.15, 15, 46.2, 22, 2.6, 0.45, '+x');
+  // コンセッション（ポップコーン・ドリンク）：前のカウンター＋うしろの台＋メニュー
+  c.box(62.5, 37, 63.7, 50, 0, 1.05, 0x2a2a30, { top: 0xe9e2d4, force: true });
+  c.box(62.45, 37, 62.52, 50, 0.15, 0.95, 0xd8a24a, { block: false, mat: 'glow' });
+  c.box(68.6, 37, 69.7, 50, 0, 1.0, 0x2a2a30, { top: 0xe9e2d4, force: true });
+  for (const z of [38.0, 40.6, 43.2]) {
+    c.box(68.7, z, 69.6, z + 1.2, 1.0, 1.08, 0xc0392b, { block: false });
+    c.box(68.75, z + 0.05, 69.55, z + 1.15, 1.08, 1.45, 0xffd36a, { block: false, mat: 'glow' });
+    c.glass(68.72, z + 0.02, 69.58, z + 1.18, 1.08, 1.85);
+    c.box(68.7, z, 69.6, z + 1.2, 1.85, 2.0, 0xc0392b, { block: false });
+  }
+  for (const z of [46.0, 47.8]) {
+    c.box(68.8, z, 69.6, z + 1.4, 1.0, 1.8, 0x1d1f23, { block: false });
+    c.box(68.78, z + 0.1, 68.8, z + 1.3, 1.5, 1.7, 0x3fd2ff, { block: false, mat: 'glow' });
+  }
+  for (let z = 38; z < 49.5; z += 2.4) c.box(62.7, z, 63.5, z + 0.5, 1.05, 1.32, 0xffffff, { block: false, mat: 'glass' });
+  c.scr(69.7, 37.5, 69.85, 49.5, 2.2, 3.4, 2, '-x');
+  c.sign(CINEMA_SIGNS[8], 69.6, 39, 69.65, 48, 3.85, 0.45, '-x');
+  // ベンチ・ポスターのライトボックス
   for (const [x, z] of [[52, 44], [52, 48], [57, 30], [61, 30]]) c.box(x - 1.2, z - 0.35, x + 1.2, z + 0.35, 0, 0.45, 0x6a1e2a);
-  for (const z of [12, 20, 28, 46]) c.scr(42.25, z, 42.3, z + 3, 1.2, 3.4, 3, '+x');
+  for (const z of [36, 41, 46, 51, 56]) {
+    c.box(46.1, z - 0.1, 46.14, z + 3.1, 0.9, 3.3, 0x111111, { block: false });
+    c.scr(46.1, z, 46.15, z + 3, 1.0, 3.2, 3, '+x');
+  }
+}
+// 客席のうしろの手すり（ガラス板＋細い金属のバー＋支柱）
+function cinRail(c, x0, z0, x1, z1, h) {
+  c.glass(x0, z0, x1, z1, h + 0.05, h + 0.86);
+  c.box(x0 - 0.02, z0 - 0.02, x1 + 0.02, z1 + 0.02, h + 0.86, h + 0.92, 0x8a8f96, { block: false, mat: 'metal' });
+  const alongX = (x1 - x0) > (z1 - z0), L = alongX ? x1 - x0 : z1 - z0, n = Math.max(1, Math.round(L / 2));
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    if (alongX) { const x = x0 + (x1 - x0) * t; c.box(x - 0.025, z0, x + 0.025, z1, h, h + 0.86, 0x6a6f76, { block: false, mat: 'metal' }); }
+    else { const z = z0 + (z1 - z0) * t; c.box(x0, z - 0.025, x1, z + 0.025, h, h + 0.86, 0x6a6f76, { block: false, mat: 'metal' }); }
+  }
+}
+// 映画館の段の上に置く物（客席など）を持ち上げる
+function liftFx(fx, from, h) {
+  for (let i = from; i < fx.length; i++) {
+    const o = fx[i];
+    if (o.y0 !== undefined) { o.y0 += h; o.y1 += h; }
+    if ((o.t === 'ext' || o.t === 'lathe') && o.prof) o.prof = o.prof.map((p) => [p[0], p[1] + h]);
+    if (o.t === 'tube' && o.pts) o.pts = o.pts.map((p) => [p[0], p[1] + h, p[2]]);
+    if ((o.t === 'blob' || o.t === 'sign') && o.y !== undefined) o.y += h;
+  }
 }
 function anchorSuper(c, a) {
   for (const [z0, z1] of [[19, 33], [47, 61], [75, 89]]) c.reserve(403, z0, 416, z1);
@@ -4942,7 +5172,7 @@ function updateCrowd(dt) {
         }
       }
     }
-    const sc = n.scale, y = LEVEL[n.f];
+    const sc = n.scale, y = LEVEL[n.f] + floorOff(n.f, n.x, n.z);
     n.amp += ((moving ? 0.48 : 0) - n.amp) * Math.min(1, dt * 6);
     const bob = Math.abs(Math.sin(n.phase)) * 0.03 * sc * (n.amp / 0.48);
     const m = crowd.people[i & 1], k = i >> 1;
@@ -5221,6 +5451,21 @@ function bakeFloorLight() {
       dist[i] = d;
     }
     for (let i = 0; i < N; i++) { base[i] = zoneLight(Z[i]); zb[i] = zoneBoost(Z[i]); }
+    // 映画館の中は場所ごとに明るさを変える
+    if (f === CIN.f) {
+      const cu = units.find((u) => u.type === 'anchor' && u.kind === 'cinema' && u.f === CIN.f);
+      if (cu) {
+        const zid = 100 + cu.id;
+        const i0 = Math.max(0, Math.floor((cu.x0 - GX0) / CELL)), i1 = Math.min(W - 1, Math.ceil((cu.x1 - GX0) / CELL));
+        const k0 = Math.max(0, Math.floor((cu.z0 - GZ0) / CELL)), k1 = Math.min(H - 1, Math.ceil((cu.z1 - GZ0) / CELL));
+        for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
+          const id = k * W + i;
+          if (Z[id] !== zid) continue;
+          const L = cinLight(GX0 + (i + 0.5) * CELL, GZ0 + (k + 0.5) * CELL);
+          base[id] = L[0]; zb[id] = L[1];
+        }
+      }
+    }
     boxBlur(base, W, H, 3, tmp);
     // 壁の上は区画が0なので、まわりの区画の明るさを広げてから使う
     for (let i = 0; i < N; i++) if (G[i] === C_SOLID) zb[i] = -1;
@@ -5421,19 +5666,16 @@ function renderFrame(dt) {
 
 // ---- ルール設定（保存する。壊れていても起動できる） ----
 const RULES_KEY = 'megaMallTag.rules.v1';
+// 画面で変えられるのは「鬼の人数・逃げCPUの人数・制限時間」だけ
 const RULE_DEFS = {
   oniCount:     { min: 1,   max: 10,  step: 1,   def: 5 },
-  oniSpeed:     { min: 3.5, max: 7.0, step: 0.1, def: 5.2 },
-  oniVision:    { min: 10,  max: 50,  step: 1,   def: 30 },
-  oniSmart:     { min: 1,   max: 5,   step: 1,   def: 3 },
   runnerCount:  { min: 0,   max: 30,  step: 1,   def: 20 },
-  stamina:      { min: 3,   max: 15,  step: 0.5, def: 8 },
-  staminaRegen: { min: 0.5, max: 2.0, step: 0.1, def: 1.0 },
   timeMin:      { min: 3,   max: 20,  step: 1,   def: 10 },
-  releaseSec:   { min: 10,  max: 60,  step: 5,   def: 30 },   // ハンター放出までの秒数
-  wave2Min:     { min: 0,   max: 5,   step: 0.5, def: 2 },    // 追加ハンターを放出するまでの分（0=なし）
 };
-function defaultRules() { const o = {}; for (const k in RULE_DEFS) o[k] = RULE_DEFS[k].def; return o; }
+// 決まった値（設定画面からは外した。賢さはいちばん上にそろえる）
+//  oniSpeed=鬼の速さ oniVision=視界 oniSmart=賢さ stamina=スタミナの量 staminaRegen=回復の速さ releaseSec=放出までの秒数 wave2Min=追加ハンターまでの分
+const RULE_FIXED = { oniSpeed: 5.2, oniVision: 30, oniSmart: 5, stamina: 8, staminaRegen: 1.0, releaseSec: 30, wave2Min: 2 };
+function defaultRules() { const o = {}; for (const k in RULE_DEFS) o[k] = RULE_DEFS[k].def; return Object.assign(o, RULE_FIXED); }
 function loadRules() {
   const r = defaultRules();
   try {
@@ -5447,7 +5689,7 @@ function loadRules() {
       }
     }
   } catch (e) { /* 壊れていたら初期値で動かす */ }
-  return r;
+  return Object.assign(r, RULE_FIXED);   // 昔のセーブに残っている「速さ」なども、決まった値にそろえる
 }
 function saveRules() { try { localStorage.setItem(RULES_KEY, JSON.stringify(rules)); } catch (e) { /* 保存できない環境 */ } }
 const rules = loadRules();
@@ -5941,7 +6183,16 @@ function paintAgents() {
 }
 const _am = new THREE.Matrix4(), _ao = new THREE.Object3D();
 _ao.rotation.order = 'YXZ';
-function drawAgents() {
+// 表示用の位置と向きは、計算上の位置になめらかに追いつかせる（遠くの人を間引いて計算してもカクカクしない）
+function smoothAgent(a, dt) {
+  const far = a.rx === undefined || Math.hypot(a.x - a.rx, a.z - a.rz) > 2.5 || Math.abs(a.y - a.ry) > 1.6;
+  if (far || dt <= 0) { a.rx = a.x; a.rz = a.z; a.ry = a.y; a.ryaw = a.yaw; return; }
+  const k = 1 - Math.exp(-dt * 16), ky = 1 - Math.exp(-dt * 12), kr = 1 - Math.exp(-dt * 11);
+  a.rx += (a.x - a.rx) * k; a.rz += (a.z - a.rz) * k; a.ry += (a.y - a.ry) * ky;
+  let d = a.yaw - a.ryaw; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+  a.ryaw += d * kr;
+}
+function drawAgents(dt) {
   const M = G.meshes;
   if (!M) return;
   const cnt = [0, 0];
@@ -5951,8 +6202,9 @@ function drawAgents() {
     cnt[a.mi] = Math.max(cnt[a.mi], k + 1);
     if (!a.alive && !a.jailed) { _ao.position.set(0, -50, 0); _ao.scale.setScalar(0.001); _ao.rotation.set(0, 0, 0); _ao.updateMatrix(); m.setMatrixAt(k, _ao.matrix); continue; }
     const sc = a.scale;
+    smoothAgent(a, dt || 0);
     const bob = Math.abs(Math.sin(a.phase)) * 0.035 * sc * Math.min(1, a.amp / 0.5);
-    _ao.position.set(a.x, a.y + bob, a.z); _ao.rotation.set(a.lean || 0, a.yaw, 0); _ao.scale.setScalar(sc); _ao.updateMatrix();
+    _ao.position.set(a.rx, a.ry + bob, a.rz); _ao.rotation.set(a.lean || 0, a.ryaw, 0); _ao.scale.setScalar(sc); _ao.updateMatrix();
     m.setMatrixAt(k, _ao.matrix);
     m.geometry.attributes.iWalk.setXY(k, a.phase, a.amp);
     if (ONI_CLASSIC && a.kind === 'oni' && hi < ONI_MAX) {
@@ -5966,7 +6218,7 @@ function drawAgents() {
       hi++;
     }
     if (!a.ride) {
-      _ao.position.set(a.x, a.y + 0.013, a.z); _ao.rotation.set(0, a.yaw, 0); _ao.scale.set(0.62 * sc, 1, 0.5 * sc); _ao.updateMatrix();
+      _ao.position.set(a.rx, a.ry + 0.013, a.rz); _ao.rotation.set(0, a.ryaw, 0); _ao.scale.set(0.62 * sc, 1, 0.5 * sc); _ao.updateMatrix();
       M.shadow.setMatrixAt(sh++, _ao.matrix);
     }
   }
@@ -6396,14 +6648,14 @@ function drawPickups() {
   if (G.mode === 'tag' && G.pick) {
     for (const p of G.pick) {
       if (!p.alive) continue;
-      const y = LEVEL[p.f] + 0.55 + Math.sin(t * 2 + p.ph) * 0.06;
+      const y = LEVEL[p.f] + floorOff(p.f, p.x, p.z) + 0.55 + Math.sin(t * 2 + p.ph) * 0.06;
       _ao.position.set(p.x, y, p.z); _ao.rotation.set(0, t * 2.2 + p.ph, 0); _ao.scale.setScalar(1); _ao.updateMatrix();
       if (p.kind === 'coin') { if (nc < COIN_N) M.coin.setMatrixAt(nc++, _ao.matrix); }
       else if (nl < M.lure.instanceMatrix.count) M.lure.setMatrixAt(nl++, _ao.matrix);
     }
     for (const L of G.lures) {
       // 鳴っているおとりは、床の上でぶるぶるふるえる
-      _ao.position.set(L.x + (Math.random() - 0.5) * 0.03, LEVEL[L.f] + 0.1, L.z + (Math.random() - 0.5) * 0.03); _ao.rotation.set(0, Math.random() * 0.3, (Math.random() - 0.5) * 0.2); _ao.scale.setScalar(1); _ao.updateMatrix();
+      _ao.position.set(L.x + (Math.random() - 0.5) * 0.03, LEVEL[L.f] + floorOff(L.f, L.x, L.z) + 0.1, L.z + (Math.random() - 0.5) * 0.03); _ao.rotation.set(0, Math.random() * 0.3, (Math.random() - 0.5) * 0.2); _ao.scale.setScalar(1); _ao.updateMatrix();
       if (nl < M.lure.instanceMatrix.count) M.lure.setMatrixAt(nl++, _ao.matrix);
     }
   }
@@ -6588,6 +6840,124 @@ function drawJailMap(g, P, size) {
 }
 
 // ---------------------------------------------------------
+// 位置バレ：60秒ごとに、プレイヤーのだいたいの位置がハンターに送られる
+//   マップに赤い円が出る（＝ハンターが知っている場所）。近いハンターはまっすぐ向かい、
+//   ほかのハンターはエスカレーターの乗り口や円のまわりへ回りこんで、逃げ道をふさぐ
+// ---------------------------------------------------------
+const REVEAL_EVERY = 60, REVEAL_SHOW = 7, REVEAL_R = 8, REVEAL_WARN = 5;
+function revealReset() {
+  G.revealT = REVEAL_EVERY; G.reveal = null; G.revealN = 0; G.revealWarn = false;
+  $('reveal-warn').classList.add('hidden'); $('reveal-fx').classList.remove('on');
+}
+function updateReveal(dt) {
+  if (G.reveal && G.t - G.reveal.t > REVEAL_SHOW) G.reveal = null;
+  const w = $('reveal-warn');
+  // 牢屋の中・捕まっている間は止める
+  if (G.inJail || G.caughtBy) { w.classList.add('hidden'); return; }
+  G.revealT -= dt;
+  if (G.revealT <= REVEAL_WARN) {
+    if (!G.revealWarn) { G.revealWarn = true; sfxBeep(false); }
+    const n = Math.max(1, Math.ceil(G.revealT));
+    if (w.dataset.n !== String(n)) { w.dataset.n = String(n); $('reveal-t').textContent = n; if (n <= 3) sfxBeep(false); }
+    w.classList.remove('hidden');
+  } else w.classList.add('hidden');
+  if (G.revealT <= 0) { doReveal(); G.revealT = REVEAL_EVERY; G.revealWarn = false; w.classList.add('hidden'); }
+}
+function doReveal() {
+  const p = playerNavPos();
+  // だいたいの位置：中心をプレイヤーから最大4mずらす
+  let cx = p.x, cz = p.z;
+  for (let i = 0; i < 10; i++) {
+    const an = Math.random() * Math.PI * 2, r = 1.5 + Math.random() * 2.5;
+    const x = p.x + Math.cos(an) * r, z = p.z + Math.sin(an) * r;
+    if (spotOk(p.f, x, z)) { cx = x; cz = z; break; }
+  }
+  G.reveal = { f: p.f, x: cx, z: cz, r: REVEAL_R, t: G.t };
+  G.revealN = (G.revealN || 0) + 1;
+  sfxAlarm(0.55); sfxSiren();
+  const fx = $('reveal-fx'); fx.classList.remove('on'); void fx.offsetWidth; fx.classList.add('on');
+  setTimeout(() => fx.classList.remove('on'), 1800);
+  toast('あなたの位置がハンターに送信された！（マップの赤い円）', 2.8);
+  oniOnReveal(G.reveal);
+}
+// 送られた位置に対して、ハンターを分けて動かす
+function oniOnReveal(R) {
+  const free = G.oni.filter((o) => o.alive && !o.held && !o.ride && !o.cab && o.state !== 'evuse' && o.state !== 'elev' && !(o.state === 'chase' && o.seeing));
+  if (!free.length) return;
+  const cost = (o) => Math.hypot(o.x - R.x, o.z - R.z) + Math.abs(o.f - R.f) * 35;
+  free.sort((a, b) => cost(a) - cost(b));
+  const send = (o, g, guard) => {
+    oniSetState(o, 'assist');
+    o.goal = { f: g.f, x: g.x, z: g.z }; o.path = null; o.guard = !!guard; o.last = { f: R.f, x: R.x, z: R.z, vx: 0, vz: 0 };
+    requestPath(o, g.f, g.x, g.z, 3);
+  };
+  // 近い1〜2体は円の中心へまっすぐ
+  const nDirect = free.length >= 4 ? 2 : 1;
+  const used = [{ x: R.x, z: R.z, f: R.f }];
+  for (let i = 0; i < nDirect && i < free.length; i++) send(free[i], R, false);
+  // 残りは逃げ道（エスカレーターの乗り口・円のまわり）へ回りこむ
+  const cands = [];
+  for (const P of PORTALS) {
+    if (P.rev || P.fa !== R.f) continue;
+    const d = Math.hypot(P.xa - R.x, P.za - R.z);
+    if (d > 6 && d < 48) cands.push({ f: P.fa, x: P.xa, z: P.za });
+  }
+  for (let k = 0; k < 10; k++) {
+    const an = (k / 10) * Math.PI * 2, rr = 15 + (k % 2) * 6;
+    const x = R.x + Math.cos(an) * rr, z = R.z + Math.sin(an) * rr;
+    if (spotOk(R.f, x, z)) cands.push({ f: R.f, x, z });
+  }
+  for (let i = nDirect; i < free.length && i < nDirect + 4; i++) {
+    const o = free[i];
+    let best = null, bs = -1e9;
+    for (const c of cands) {
+      let md = 1e9;
+      for (const u of used) md = Math.min(md, Math.hypot(c.x - u.x, c.z - u.z));
+      const sc = Math.min(md, 30) - (Math.hypot(c.x - o.x, c.z - o.z) + Math.abs(o.f - c.f) * 35) * 0.25;
+      if (sc > bs) { bs = sc; best = c; }
+    }
+    if (!best) { send(o, R, false); continue; }
+    used.push(best); cands.splice(cands.indexOf(best), 1);
+    send(o, best, true);
+  }
+}
+// 追いかけ中の先回り：自分より近い仲間が追っていて、自分が少し離れていたら、逃げる先に向かう
+function oniLeadPoint(a, p) {
+  const d = Math.hypot(p.x - a.x, p.z - a.z);
+  if (d < 3.5) return null;
+  const vx = player.vx, vz = player.vz, vl = Math.hypot(vx, vz);
+  if (vl < 1) return null;
+  let closer = false;
+  for (const o of G.oni) {
+    if (o === a || !o.alive || o.state !== 'chase' || !o.tgtPlayer || o.f !== a.f) continue;
+    if (Math.hypot(p.x - o.x, p.z - o.z) < d - 1) { closer = true; break; }
+  }
+  const lead = closer ? clamp(d / oniSpd(), 0.6, 2.4) : clamp(d / oniSpd() * 0.35, 0, 0.6);
+  if (lead <= 0.05) return null;
+  const tx = p.x + vx * lead, tz = p.z + vz * lead;
+  if (!spotOk(a.f, tx, tz) || !navLos(a.f, a.x, a.z, tx, tz)) return null;
+  return [tx, tz];
+}
+// マップに「ハンターが知っているあなたの位置」を赤い円で描く
+function drawRevealMap(g, P, size) {
+  const R = G.reveal;
+  if (!R || G.mode !== 'tag') return;
+  const [px, pz] = P(R.x, R.z);
+  const age = G.t - R.t, a = clamp(1 - age / REVEAL_SHOW, 0, 1);
+  g.save();
+  g.globalAlpha = 0.35 + 0.65 * a;
+  g.fillStyle = 'rgba(255,40,40,0.28)'; g.strokeStyle = '#ff3030'; g.lineWidth = 2;
+  g.beginPath(); g.arc(px, pz, size, 0, Math.PI * 2); g.fill(); g.stroke();
+  const pr = size * (0.4 + ((age * 1.4) % 1) * 0.9);
+  g.globalAlpha = (0.35 + 0.65 * a) * (1 - ((age * 1.4) % 1));
+  g.beginPath(); g.arc(px, pz, pr, 0, Math.PI * 2); g.stroke();
+  g.globalAlpha = 0.35 + 0.65 * a;
+  g.fillStyle = '#ff2020';
+  g.beginPath(); g.arc(px, pz, Math.max(3, size * 0.18), 0, Math.PI * 2); g.fill();
+  g.restore();
+}
+
+// ---------------------------------------------------------
 // ゲームの開始・終了
 // ---------------------------------------------------------
 function gameSetup(mode) {
@@ -6602,6 +6972,7 @@ function gameSetup(mode) {
   G.bcT = 0; G.wave2Left = 0; G.wave2At = 0; G.wave2Warned = false; G.wave2Beep = 0;
   G.cabT = 0; G.cabWarned = false; G.alarmT = 0;
   G.escLog = []; G.escLoop = null; G.ambushNoted = false;
+  revealReset();
   eventsReset();
   pickupsSetup(mode === 'tag');
   G.inJail = false; G.jailT = 0; G.safeT = 0; G.jailedTimes = 0; G.rescues = 0; G.jailLose = '';
@@ -6681,6 +7052,11 @@ function agentMoveDir(a, dx, dz, speed, dt) {
     const nx = a.x + sx, nz = a.z + sz;
     const hb = a.kind === 'run' && G.hbox;   // 待機中のハンターボックスには入らない
     if (!agentBlocked(a.f, nx, nz, AGENT_R) && !(hb && hboxHit(a.f, nx, nz, AGENT_R))) { a.x = nx; a.z = nz; continue; }
+    // 壁や柱にそって、なめらかにすべる
+    {
+      const po = pushOutGrid(a.f, nx, nz, AGENT_R, false);
+      if (po && !agentBlocked(a.f, po[0], po[1], AGENT_R) && !(hb && hboxHit(a.f, po[0], po[1], AGENT_R)) && Math.hypot(po[0] - a.x, po[1] - a.z) <= Math.hypot(sx, sz) + 0.02) { a.x = po[0]; a.z = po[1]; continue; }
+    }
     let ok = false;
     if (!agentBlocked(a.f, nx, a.z, AGENT_R) && !(hb && hboxHit(a.f, nx, a.z, AGENT_R))) { a.x = nx; ok = true; }
     else if (!agentBlocked(a.f, a.x, nz, AGENT_R) && !(hb && hboxHit(a.f, a.x, nz, AGENT_R))) { a.z = nz; ok = true; }
@@ -6708,7 +7084,20 @@ function agentFollow(a, speed, dt) {
     a.pi++;
     return a.pi >= a.path.length;
   }
-  const moved = agentMoveDir(a, dx, dz, Math.min(speed, d / dt + 0.5), dt);
+  // 曲がり角の手前から、次の点の方へ少しずつ向きを変える（カクッと曲がらない）
+  let mx = dx, mz = dz;
+  if (!w.esc && d < 2.0 && a.pi + 1 < a.path.length) {
+    const w2 = a.path[a.pi + 1];
+    if (w2.f === a.f) {
+      const ex = w2.x - w.x, ez = w2.z - w.z, el = Math.hypot(ex, ez);
+      if (el > 0.05) {
+        const t = (2.0 - d) * 0.75;
+        const ax = w.x + (ex / el) * t, az = w.z + (ez / el) * t;
+        if (navLos(a.f, a.x, a.z, ax, az)) { mx = ax - a.x; mz = az - a.z; }
+      }
+    }
+  }
+  const moved = agentMoveDir(a, mx, mz, Math.min(speed, d / dt + 0.5), dt);
   agentAnim(a, moved, dt);
   agentFace(a, a.x + a.vx, a.z + a.vz, dt);
   return false;
@@ -7157,9 +7546,15 @@ function oniUpdate(a, dt, S) {
       const direct = p.f === a.f && !(a.tgtPlayer ? player.ride : a.tgt.ride) && navLos(a.f, a.x, a.z, p.x, p.z);
       if (direct) {
         a.path = null;
-        moved = agentMoveDir(a, p.x - a.x, p.z - a.z, sp, dt);
+        // 回りこみ：ほかのハンターがもっと近くで追っていたら、逃げる先へ先回りする
+        let tx = p.x, tz = p.z;
+        if (a.tgtPlayer) {
+          const ld = oniLeadPoint(a, p);
+          if (ld) { tx = ld[0]; tz = ld[1]; }
+        }
+        moved = agentMoveDir(a, tx - a.x, tz - a.z, sp, dt);
         agentAnim(a, moved, dt);
-        agentFace(a, p.x, p.z, dt, 12);
+        agentFace(a, tx, tz, dt, 12);
       } else {
         a.repathT -= dt;
         if (a.repathT <= 0 && !a.pathReq) { a.repathT = 0.45; requestPath(a, a.last.f, a.last.x, a.last.z, 3); }
@@ -7301,7 +7696,9 @@ function oniUpdate(a, dt, S) {
         const [ex, ez] = evDoorOut(pc);
         if (Math.hypot(ex - a.x, ez - a.z) < 12) { oniSetState(a, 'elev'); a.ev = pc; a.tgtPlayer = true; a.path = null; return; }
       }
-      oniSetState(a, 'search'); a.searchLeft = S.search * 0.6; a.searchCenter = { ...(a.goal || { f: a.f, x: a.x, z: a.z }), vx: 0, vz: 0 }; a.path = null; a.look = 0.8;
+      // 逃げ道で待つ係（位置バレの時）は、しばらくその場で見張る
+      const guard = a.guard; a.guard = false;
+      oniSetState(a, 'search'); a.searchLeft = S.search * (guard ? 0.8 : 0.6); a.searchCenter = { ...(a.goal || { f: a.f, x: a.x, z: a.z }), vx: 0, vz: 0 }; a.path = null; a.look = guard ? 5.5 : 0.8;
     }
     if (agentStuck(a, dt, true)) { a.path = null; if (a.goal) requestPath(a, a.goal.f, a.goal.x, a.goal.z, 1); }
     return;
@@ -7371,7 +7768,14 @@ function runnerPickFlee(a, o) {
     const id = navNearest(a.f, tx, tz, 6);
     if (id < 0) continue;
     const px = navX(id), pz = navZ(id);
-    const dO = Math.hypot(px - o.x, pz - o.z), dA = Math.hypot(px - a.x, pz - a.z);
+    // いちばん近い鬼からの距離（追ってくる鬼だけでなく、まわりの鬼もよける）
+    let dO = Math.hypot(px - o.x, pz - o.z);
+    for (const o2 of G.oni) {
+      if (o2 === o || !o2.alive || o2.f !== a.f || o2.held) continue;
+      if (Math.abs(o2.x - a.x) + Math.abs(o2.z - a.z) > 60) continue;
+      dO = Math.min(dO, Math.hypot(px - o2.x, pz - o2.z) * 1.15);
+    }
+    const dA = Math.hypot(px - a.x, pz - a.z);
     const dirDot = ((px - a.x) * ax + (pz - a.z) * az) / (Math.max(0.1, dA) * al);
     let sc = dO - dA * 0.35 + dirDot * 6 + Math.random() * 3;
     if (!sightClear(a.f, o.x, o.z, px, pz)) sc += 7;
@@ -7518,7 +7922,7 @@ function updateGame(dt) {
   }
   updateRelease(dt);
   updateBroadcast(dt);
-  if (G.phase === 'run') { updateCabCamp(dt); updateEvents(dt); }
+  if (G.phase === 'run') { updateCabCamp(dt); updateEvents(dt); updateReveal(dt); }
   updatePickups(dt);
   updateJail(dt);
   if (G.result) return;
@@ -7543,6 +7947,8 @@ function updateGame(dt) {
       }
       oniUpdate(a, step, S);
     } else runnerUpdate(a, step);
+    // 床の高さ（映画館の段・スロープ）
+    if (!a.ride && !a.cab && a.alive) a.y = LEVEL[a.f] + floorOff(a.f, a.x, a.z);
   }
   separateAgents();
   // 捕まえる判定
@@ -7573,7 +7979,7 @@ function updateGame(dt) {
   // （プレイヤー側で G.noise を更新する）
   updateDanger(dt);
   updateGameHud(dt);
-  drawAgents();
+  drawAgents(dt);
 }
 // エレベーターに長くいると「点検」で止まり、警報が鳴って鬼が集まってくる（無敵の場所にしない）
 const CAB_WARN = 12, CAB_LIMIT = 20, CAB_SERVICE = 10;
@@ -7896,10 +8302,8 @@ function refreshRulesUI() {
     el.value = rules[k];
     $('r-' + k + '-v').textContent = RULE_FMT[k](rules[k]);
   }
-  const S = smartOf();
-  const sp = rules.oniSpeed;
-  const cmp = sp >= CONFIG.dashSpeed ? 'ダッシュと同じかそれより速い！' : sp > CONFIG.walkSpeed ? `歩き(${CONFIG.walkSpeed})より速く、ダッシュ(${CONFIG.dashSpeed})より遅い` : '歩きと同じくらい';
-  $('rules-note').textContent = `鬼の速さ：${cmp}。賢さ${rules.oniSmart}：見失ってから約${S.search}秒探す${S.assist ? `・${S.assist}m以内の仲間を呼ぶ` : ''}。`;
+  Object.assign(rules, RULE_FIXED);
+  $('rules-note').textContent = `ハンターは本気モード：見失っても約${smartOf().search}秒探し、仲間を呼び、先回りもします。${RULE_FIXED.releaseSec}秒後に放出、${RULE_FIXED.wave2Min}分後に追加ハンター。${REVEAL_EVERY}秒ごとに、あなたの位置がハンターに送信されます。`;
 }
 function bindRules() {
   for (const k in RULE_DEFS) {
@@ -7952,6 +8356,32 @@ function findFree(f, x, z) {
   }
   return [x, z];
 }
+// ぶつかった所から、いちばん深くめり込んだマスの外へ押し出す（丸い柱や曲がった手すりにそって、なめらかにすべる）
+//  evOk=true：エレベーターのマスは開いている時だけ通れる（プレイヤー用）/ false：エレベーターは壁あつかい（CPU用）
+function pushOutGrid(f, x, z, r, evOk) {
+  const g = GRID[f], r2 = r * r;
+  for (let it = 0; it < 6; it++) {
+    let best = 0, bx = 0, bz = 0;
+    const i0 = Math.floor((x - r - GX0) / CELL), i1 = Math.floor((x + r - GX0) / CELL);
+    const k0 = Math.floor((z - r - GZ0) / CELL), k1 = Math.floor((z + r - GZ0) / CELL);
+    for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
+      if (i < 0 || k < 0 || i >= GW || k >= GH) return null;
+      const c = g[k * GW + i];
+      if (c === C_WALK) continue;
+      const cx0 = GX0 + i * CELL, cz0 = GZ0 + k * CELL;
+      if (c === C_EV && evOk && evPassable(f, cx0 + CELL / 2, cz0 + CELL / 2)) continue;
+      const px = clamp(x, cx0, cx0 + CELL), pz = clamp(z, cz0, cz0 + CELL);
+      const dx = x - px, dz = z - pz, d2 = dx * dx + dz * dz;
+      if (d2 >= r2) continue;
+      if (d2 < 1e-10) return null;   // 中心がマスの中＝押し出せない
+      const d = Math.sqrt(d2), pen = r - d;
+      if (pen > best) { best = pen; bx = dx / d; bz = dz / d; }
+    }
+    if (best <= 0) return [x, z];
+    x += bx * (best + 1e-4); z += bz * (best + 1e-4);
+  }
+  return null;
+}
 const input = { keys: new Set(), joyX: 0, joyY: 0, touchDash: false, lookDX: 0, lookDY: 0 };
 function moveInput() {
   let ix = 0, iz = 0;
@@ -7972,6 +8402,8 @@ function updatePlayer(dt) {
   player.pitch -= input.lookDY * sens * (settings.invertY ? -1 : 1);
   input.lookDX = 0; input.lookDY = 0;
   player.pitch = clamp(player.pitch, -1.45, 1.45);
+  // 探索モードの空中移動
+  if (player.fly) { updateFly(dt); return; }
   // 移動
   const [ix, iz] = moveInput();
   const wantDash = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight') || input.touchDash;
@@ -8008,6 +8440,11 @@ function updatePlayer(dt) {
           if (b) { player.ride = b; player.cab = null; playerBoardedEsc(b); break; }
         }
       }
+      // まずは押し出してすべらせる（丸い柱・カーブした手すりにそって進める）
+      {
+        const po = pushOutGrid(f, nx, nz, R, true);
+        if (po && !blockedAt(f, po[0], po[1], R) && Math.hypot(po[0] - player.x, po[1] - player.z) <= Math.hypot(sx, sz) + 0.02) { player.x = po[0]; player.z = po[1]; continue; }
+      }
       let ok = false;
       if (!blockedAt(f, nx, player.z, R)) { player.x = nx; ok = true; }
       if (!blockedAt(f, player.x, nz, R)) { player.z = nz; ok = true; }
@@ -8029,7 +8466,15 @@ function updatePlayer(dt) {
     const ev = evAt(player.x, player.z);
     if (ev && (ev.atF === player.f || player.cab === ev)) { player.cab = ev; if (player.crouch) setCrouch(false); }
     else if (!ev) player.cab = null;
-    player.y = player.cab ? player.cab.y : LEVEL[player.f];
+    // 床の高さ（映画館の段差・スロープ）。段差はなめらかに上り下りし、着地の時は落ちるように下がる
+    if (player.cab) { player.y = player.cab.y; player.falling = false; }
+    else {
+      const ty = LEVEL[player.f] + floorOff(player.f, player.x, player.z);
+      const dy = ty - player.y;
+      if (Math.abs(dy) > 2.5 && !player.falling) player.y = ty;
+      else if (Math.abs(dy) < 0.002) { player.y = ty; player.falling = false; }
+      else player.y += dy * Math.min(1, dt * (player.falling ? 7 : 14));
+    }
   }
   // スタミナ（鬼ごっこ中だけ）
   staminaTick(dt, dash, moved);
@@ -8046,6 +8491,126 @@ function updatePlayer(dt) {
   player.walkAmp = (player.walkAmp || 0) + (((moved / Math.max(dt, 1e-3)) > 0.3 ? (dash ? 0.85 : 0.5) : 0) - (player.walkAmp || 0)) * Math.min(1, dt * 7);
   updateCamera(dt, bobY);
 }
+// ---------------------------------------------------------
+// 探索モード：空中に浮いて飛ぶ（Space）。建物の中なら壁もすり抜けられる
+//   W＋視点の上下 → その向きに飛ぶ / Space 押しっぱなし → 上昇 / C 押しっぱなし → 下降
+//   Space 2回 → 着地 / 下降して床に着いたら自動で着地
+// ---------------------------------------------------------
+const FLY = { speed: 7, fast: 16, vSpeed: 5, pad: 4 };
+let FLY_MASK = null;
+function flyMask() {
+  if (FLY_MASK) return FLY_MASK;
+  // どれかの階で「壁ではないマス」＝建物の中。壁の厚みぶん（1m）広げる
+  const N = GW * GH, m = new Uint8Array(N), t = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (GRID[0][i] !== C_SOLID || GRID[1][i] !== C_SOLID || GRID[2][i] !== C_SOLID) m[i] = 1;
+  const R = FLY.pad;
+  for (let k = 0; k < GH; k++) {
+    let last = -1e9;
+    for (let i = 0; i < GW; i++) { if (m[k * GW + i]) last = i; if (i - last <= R) t[k * GW + i] = 1; }
+    last = 1e9;
+    for (let i = GW - 1; i >= 0; i--) { if (m[k * GW + i]) last = i; if (last - i <= R) t[k * GW + i] = 1; }
+  }
+  m.fill(0);
+  for (let i = 0; i < GW; i++) {
+    let last = -1e9;
+    for (let k = 0; k < GH; k++) { if (t[k * GW + i]) last = k; if (k - last <= R) m[k * GW + i] = 1; }
+    last = 1e9;
+    for (let k = GH - 1; k >= 0; k--) { if (t[k * GW + i]) last = k; if (last - k <= R) m[k * GW + i] = 1; }
+  }
+  FLY_MASK = m;
+  return m;
+}
+function flyInside(x, z) { const id = cellIdx(x, z); return id >= 0 && flyMask()[id] === 1; }
+// その高さで、いちばん近い下の階
+function floorBelowY(y) { let f = 0; for (let k = 0; k < FLOORS; k++) if (LEVEL[k] <= y + 0.05) f = k; return f; }
+function landable(f, x, z) {
+  const c = cellCode(f, x, z);
+  return (c === C_WALK || (c === C_EV && evPassable(f, x, z))) && !blockedAt(f, x, z, CONFIG.playerRadius);
+}
+function startFly() {
+  if (G.mode === 'tag' || state !== 'play') return;
+  if (player.ride || player.cab) { toast('エスカレーター・エレベーターの中では飛べません', 1.8); return; }
+  setCrouch(false);
+  flyMask();
+  player.fly = true; player.flyT = 0; player.falling = false;
+  player.fvx = player.vx; player.fvz = player.vz; player.fvy = 3.2;
+  const b = $('btn-fly'); if (b) b.classList.add('on');
+  toast(isTouch ? '飛行中：見ている向きへ飛ぶ' : '飛行中：W＋視点で飛ぶ／Space上昇・C下降／Space 2回で着地', 2.8);
+}
+function stopFly(quiet) {
+  if (!player.fly) return;
+  player.fly = false;
+  const b = $('btn-fly'); if (b) b.classList.remove('on');
+  // 今の高さから下へ、着地できる床をさがす
+  const R = CONFIG.playerRadius;
+  let f = floorBelowY(player.y), landed = false;
+  for (let k = f; k >= 0; k--) if (landable(k, player.x, player.z)) { f = k; landed = true; break; }
+  if (!landed) {
+    for (let k = f; k >= 0 && !landed; k--) {
+      const [x, z] = findFree(k, player.x, player.z);
+      if (!blockedAt(k, x, z, R)) { f = k; player.x = x; player.z = z; landed = true; }
+    }
+  }
+  if (!landed) { const [x, z] = findFree(0, player.x, player.z); f = 0; player.x = x; player.z = z; }
+  player.f = f; player.falling = true; player.vx = 0; player.vz = 0;
+  if (!quiet) toast('着地しました', 1.2);
+}
+function updateFly(dt) {
+  player.flyT += dt;
+  const [ix, iz] = moveInput();
+  const k = input.keys;
+  const fast = k.has('ShiftLeft') || k.has('ShiftRight') || input.touchDash;
+  const sp = fast ? FLY.fast : FLY.speed;
+  const cp = Math.cos(player.pitch), spc = Math.sin(player.pitch);
+  const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
+  let vx = (-sy * cp * iz + cy * ix) * sp, vz = (-cy * cp * iz - sy * ix) * sp, vy = spc * iz * sp;
+  if (k.has('Space')) vy += FLY.vSpeed * (fast ? 1.8 : 1);
+  if (k.has('KeyC') || k.has('ControlLeft')) vy -= FLY.vSpeed * (fast ? 1.8 : 1);
+  const a = Math.min(1, dt * 6);
+  player.fvx += (vx - player.fvx) * a; player.fvz += (vz - player.fvz) * a; player.fvy += (vy - player.fvy) * a;
+  // 横：建物の外には出られない（壁はすり抜ける）
+  const nx = player.x + player.fvx * dt, nz = player.z + player.fvz * dt;
+  if (flyInside(nx, nz)) { player.x = nx; player.z = nz; }
+  else if (flyInside(nx, player.z)) { player.x = nx; player.fvz *= 0.5; }
+  else if (flyInside(player.x, nz)) { player.z = nz; player.fvx *= 0.5; }
+  else { player.fvx = 0; player.fvz = 0; }
+  // 縦：1Fの床から屋根の下まで
+  const eye = CONFIG.eyeHeight;
+  player.y = clamp(player.y + player.fvy * dt, LEVEL[0], ROOF - 0.35 - eye);
+  player.f = floorBelowY(player.y);
+  player.vx = player.fvx; player.vz = player.fvz;
+  // 下がっていて床に着いたら着地
+  const fl = LEVEL[player.f];
+  if (player.fvy < -0.4 && player.flyT > 0.5 && player.y <= fl + 0.06 && landable(player.f, player.x, player.z)) { player.y = fl; stopFly(true); }
+  player.moving = false;
+  player.walkAmp = (player.walkAmp || 0) * Math.max(0, 1 - dt * 6);
+  player.eye = player.eye || eye;
+  updateCamera(dt, Math.sin(player.flyT * 1.6) * 0.03);
+}
+
+// ---------------------------------------------------------
+// Alt キー：ポーズせずにマウスカーソルを出す（もう一度 Alt でもとの視点操作に戻る）
+// ---------------------------------------------------------
+let cursorFree = false;
+function toggleCursor() {
+  if (isTouch || state !== 'play') return;
+  if (!cursorFree) {
+    cursorFree = true;
+    input.keys.clear();
+    if (document.pointerLockElement) document.exitPointerLock();
+    document.body.classList.add('cursor-free');
+    toast('カーソル表示中（Alt でもどる）', 1.6);
+  } else {
+    cursorFree = false;
+    document.body.classList.remove('cursor-free');
+    lastResume = performance.now();
+    if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+      try { const pr = canvas.requestPointerLock(); if (pr && pr.catch) pr.catch(() => {}); } catch (err) { /* 使えない環境 */ }
+    }
+  }
+}
+function clearCursorFree() { cursorFree = false; document.body.classList.remove('cursor-free'); }
+
 // ---------------------------------------------------------
 // 視点（F4／視点ボタンで 一人称 → 三人称・前から → 三人称・うしろから）
 // ---------------------------------------------------------
@@ -8170,23 +8735,33 @@ function toast(msg, sec) {
 function bindInput() {
   window.addEventListener('keydown', (e) => {
     if (state !== 'play') { if (e.code === 'Escape' && state === 'pause') resumeGame(); return; }
+    if (e.code === 'AltLeft' || e.code === 'AltRight') { e.preventDefault(); if (!e.repeat) toggleCursor(); return; }
     input.keys.add(e.code);
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+    // 探索モード：Space で飛ぶ（飛んでいる時は Space 2回で着地）
+    if (e.code === 'Space' && !e.repeat && G.mode !== 'tag') {
+      const now = e.timeStamp || performance.now();
+      if (!player.fly) startFly();
+      else if (now - (player.lastSpace || 0) < 380 && player.flyT > 0.3) stopFly();
+      player.lastSpace = now;
+    }
     if (e.code === 'KeyE' || e.code === 'Enter') doAction();
     if (e.code === 'KeyM') toggleMap();
     if (e.code === 'F4') { e.preventDefault(); cycleView(); }
-    if (e.code === 'KeyC' && !e.repeat) setCrouch(!player.crouch);
+    if (e.code === 'KeyC' && !e.repeat && !player.fly) setCrouch(!player.crouch);
     if (e.code === 'KeyQ' && !e.repeat) throwLure();
     if (e.code === 'KeyP') pauseGame();
     if (e.code === 'Escape' && mapOpen) toggleMap(false);
+    else if (e.code === 'Escape' && cursorFree) { clearCursorFree(); pauseGame(); }
     if (player.cab && ['Digit1', 'Digit2', 'Digit3', 'Numpad1', 'Numpad2', 'Numpad3'].includes(e.code)) evSelect(parseInt(e.code.slice(-1), 10) - 1);
   });
-  window.addEventListener('keyup', (e) => input.keys.delete(e.code));
+  window.addEventListener('keyup', (e) => { input.keys.delete(e.code); if (e.key === 'Alt' && state === 'play') e.preventDefault(); });
   window.addEventListener('blur', () => { input.keys.clear(); });
   // マウス
   let dragging = false;
   canvas.addEventListener('mousedown', (e) => {
     if (state !== 'play' || isTouch) return;
+    if (cursorFree) clearCursorFree();   // 画面をクリックしたら視点操作に戻る
     if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
       try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (err) { /* 使えない環境 */ }
     }
@@ -8202,7 +8777,7 @@ function bindInput() {
     }
   });
   document.addEventListener('pointerlockchange', () => {
-    if (document.pointerLockElement !== canvas && state === 'play' && !mapOpen && !isTouch && performance.now() - lastResume > 400) pauseGame();
+    if (document.pointerLockElement !== canvas && state === 'play' && !mapOpen && !isTouch && !cursorFree && performance.now() - lastResume > 400) pauseGame();
   });
   // タッチ：左で移動・右で視点
   const joyZone = $('joy-zone'), lookZone = $('look-zone'), base = $('joy-base'), knob = $('joy-knob');
@@ -8272,6 +8847,10 @@ function bindInput() {
   // ボタン
   $('btn-map').addEventListener('click', () => toggleMap());
   $('btn-view').addEventListener('click', () => { if (state === 'play') cycleView(); });
+  $('btn-fly').addEventListener('pointerdown', (e) => {
+    if (state === 'play') { if (player.fly) stopFly(); else startFly(); }
+    e.preventDefault(); e.stopPropagation();
+  });
   $('btn-lure').addEventListener('pointerdown', (e) => { throwLure(); e.preventDefault(); e.stopPropagation(); });
   $('minimap-wrap').addEventListener('click', () => toggleMap(true));
   $('btn-pause').addEventListener('click', () => pauseGame());
@@ -8427,6 +9006,10 @@ function drawMinimap() {
     const k = (S / view) / 0.5;
     drawJailMap(g, (x, z) => [S / 2 + (x - player.x) * k, S / 2 + (z - player.z) * k], (JAIL.r + 1) * k);
   }
+  if (G.reveal && (player.ride ? player.ride.from : player.f) === G.reveal.f) {
+    const k = (S / view) / 0.5;
+    drawRevealMap(g, (x, z) => [S / 2 + (x - player.x) * k, S / 2 + (z - player.z) * k], REVEAL_R * k);
+  }
   // 自分
   const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
   const ang = Math.atan2(fz, fx);
@@ -8498,6 +9081,7 @@ function drawBigMap() {
   // ハンターボックス（待機中だけ）
   if (mapFloor === HBOX.f) drawHboxOnMap(g, P, Math.max(8, HBOX.r * sc));
   if (mapFloor === JAIL.f) drawJailMap(g, P, Math.max(9, (JAIL.r + 1) * sc));
+  if (G.reveal && mapFloor === G.reveal.f) drawRevealMap(g, P, Math.max(8, REVEAL_R * sc));
   // 自分
   const pf = player.ride ? player.ride.from : player.f;
   if (pf === mapFloor && state !== 'title') {
@@ -8684,6 +9268,7 @@ function startGame(mode) {
   $('hud').classList.remove('hidden');
   setTouchUI(isTouch);
   player.f = 0; player.ride = null; player.cab = null; player.vx = 0; player.vz = 0;
+  player.fly = false; player.falling = false; clearCursorFree();
   setCrouch(false); player.eye = CONFIG.eyeHeight;
   G.hbox = false;
   if (mode === 'tag') {
@@ -8704,6 +9289,7 @@ function startGame(mode) {
   gameSetup(mode);
   const tag = mode === 'tag';
   for (const id of ['game-info', 'stamina']) $(id).classList.toggle('hidden', !tag);
+  $('btn-fly').classList.toggle('hidden', tag); $('btn-fly').classList.remove('on');
   $('danger').style.opacity = '0';
   $('oni-dir').classList.add('hidden');
   $('countdown').classList.toggle('hidden', !tag);
@@ -8718,6 +9304,7 @@ function startGame(mode) {
 }
 function pauseGame() {
   if (state !== 'play') return;
+  clearCursorFree();
   if (mapOpen) toggleMap(false);
   state = 'pause';
   input.keys.clear(); input.joyX = 0; input.joyY = 0;
@@ -8734,6 +9321,8 @@ function resumeGame() {
 }
 function backToTitle() {
   state = 'title';
+  player.fly = false; player.falling = false; clearCursorFree();
+  revealReset();
   G.mode = 'explore'; G.phase = 'none';
   hideAgents();
   setHbox(false);
@@ -8805,6 +9394,7 @@ async function boot() {
       MISC_SIGN.soon = addSign('外のエリアは準備中です', 0x3c3c44, 0xffd23f);
       MISC_SIGN.staff = addSign('STAFF ONLY  関係者以外立入禁止', 0x2b2f36, 0xffffff);
       CINEMA_SIGNS = [1, 2, 3, 4, 5, 6].map((n) => addSign(`スクリーン ${n}`, 0x111111, 0xffd23f));
+      CINEMA_SIGNS.push(addSign('入場口  ENTRANCE', 0x111111, 0xffffff), addSign('チケット  TICKET', 0x8a1a24, 0xffffff), addSign('コンセッション  POPCORN & DRINK', 0x1d1d22, 0xffd23f));
       BANNER_SIGNS = [['WINTER SALE 最大50%OFF', 0xc8102e, 0xffffff], ['MEGA MALL', 0x1f2a44, 0xffd23f], ['NEW SHOP OPEN', 0x1d9e75, 0xffffff], ['HAPPY HOLIDAYS', 0x7a1f2b, 0xf6e6c8], ['フードコートは2F東', 0xf08a24, 0xffffff], ['ゲームセンター 2F西', 0x2a0f4f, 0xffd23f]].map(([t, b, c]) => addSign(t, b, c));
       FOOD_SIGNS = FOOD_COURT.map((n, i) => addSign(n, [0xc0392b, 0x2c3e50, 0x8e5a2b, 0x16a085, 0xd35400, 0x7b1fa2, 0x1d6fd8][i % 7], 0xffffff));
       buildSignAtlases();
@@ -8902,6 +9492,7 @@ window.__mall = {
   game: {
     G, rules, record, NAV, PORTALS, regionsList, requestPath, navNearest, buildNav, gameEnd, playerNavPos, agentBlocked, navLos,
     oniStartEv, evDoorOut, oniSetState, evCall, evSelect, startEvent, oniSpd, oniVis, throwLure, JAIL, openJail,
+    floorOff, CIN, startFly, stopFly, toggleCursor, doReveal, oniOnReveal, get cursorFree() { return cursorFree; }, pushOutGrid,
     // 確認用：描画せずにAIだけ早送りする（プレイヤーは動かない）
     sim(n, dt) { const t0 = performance.now(); let worst = 0; for (let i = 0; i < n && state === 'play'; i++) { const a = performance.now(); updateElevators(dt); updateGame(dt); worst = Math.max(worst, performance.now() - a); } return { ms: performance.now() - t0, worst }; },
   },

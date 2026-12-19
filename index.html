@@ -47,6 +47,9 @@
     <!-- 館内放送（ハンター放出などのお知らせ） -->
     <div id="broadcast" class="hidden"><span class="bc-label">館内放送</span><span id="bc-text"></span></div>
     <div id="oni-dir" class="hidden"><div id="oni-dir-arrow"></div></div>
+    <!-- 位置が鬼に送信された時の演出 -->
+    <div id="reveal-fx"></div>
+    <div id="reveal-warn" class="hidden">位置送信まで <b id="reveal-t">5</b></div>
     <div id="minimap-wrap"><canvas id="minimap" width="300" height="300"></canvas><div id="minimap-n">N</div></div>
     <div id="crosshair"></div>
     <div id="fps" class="hidden">-- fps</div>
@@ -67,13 +70,14 @@
       <div id="joy-base" class="hidden"><div id="joy-knob"></div></div>
       <button id="btn-dash" type="button">ダッシュ</button>
       <button id="btn-crouch" type="button">しゃがむ</button>
+      <button id="btn-fly" class="hidden" type="button">飛ぶ</button>
     </div>
     <div id="hud-buttons">
       <button id="btn-map" type="button" aria-label="マップ">マップ</button>
       <button id="btn-view" type="button" aria-label="視点切り替え">視点</button>
       <button id="btn-pause" type="button" aria-label="ポーズ">&#10073;&#10073;</button>
     </div>
-    <div id="pc-hint">クリックで視点操作 ／ WASD移動 ／ Shiftダッシュ ／ Eエレベーターを呼ぶ ／ 1・2・3階を選ぶ ／ Cしゃがむ ／ Qおとり ／ F4視点切替 ／ Mマップ ／ Escポーズ</div>
+    <div id="pc-hint">クリックで視点操作 ／ WASD移動 ／ Shiftダッシュ ／ Eエレベーターを呼ぶ ／ 1・2・3階を選ぶ ／ Cしゃがむ ／ Qおとり ／ F4視点切替 ／ Altカーソル表示 ／ Mマップ ／ Escポーズ ／ 探索モード：Spaceで飛ぶ</div>
   </div>
 
   <!-- ===== 全体マップ ===== -->
@@ -172,15 +176,8 @@
     <div class="panel">
       <h2>ルール設定</h2>
       <div class="set-row"><div class="set-label">鬼の人数</div><input id="r-oniCount" type="range"><span class="set-val wide" id="r-oniCount-v"></span></div>
-      <div class="set-row"><div class="set-label">鬼の速さ</div><input id="r-oniSpeed" type="range"><span class="set-val wide" id="r-oniSpeed-v"></span></div>
-      <div class="set-row"><div class="set-label">鬼の視界</div><input id="r-oniVision" type="range"><span class="set-val wide" id="r-oniVision-v"></span></div>
-      <div class="set-row"><div class="set-label">鬼の賢さ</div><input id="r-oniSmart" type="range"><span class="set-val wide" id="r-oniSmart-v"></span></div>
       <div class="set-row"><div class="set-label">逃げCPUの人数</div><input id="r-runnerCount" type="range"><span class="set-val wide" id="r-runnerCount-v"></span></div>
-      <div class="set-row"><div class="set-label">スタミナの量</div><input id="r-stamina" type="range"><span class="set-val wide" id="r-stamina-v"></span></div>
-      <div class="set-row"><div class="set-label">スタミナ回復</div><input id="r-staminaRegen" type="range"><span class="set-val wide" id="r-staminaRegen-v"></span></div>
       <div class="set-row"><div class="set-label">制限時間</div><input id="r-timeMin" type="range"><span class="set-val wide" id="r-timeMin-v"></span></div>
-      <div class="set-row"><div class="set-label">ハンター放出まで</div><input id="r-releaseSec" type="range"><span class="set-val wide" id="r-releaseSec-v"></span></div>
-      <div class="set-row"><div class="set-label">追加ハンター</div><input id="r-wave2Min" type="range"><span class="set-val wide" id="r-wave2Min-v"></span></div>
       <p class="set-note" id="rules-note"></p>
       <p class="set-note">歩きは秒速4.0m、ダッシュは秒速7.0mです。逃げCPUや鬼が多いほど重くなります。</p>
       <div class="btn-col">
@@ -217,6 +214,11 @@
             <li><b>ダッシュ</b>：Shift</li>
             <li><b>エレベーターを呼ぶ</b>：E</li>
             <li><b>行き先の階</b>：1／2／3キー</li>
+            <li><b>しゃがむ</b>：C</li>
+            <li><b>おとりを投げる</b>：Q</li>
+            <li><b>視点の切り替え</b>：F4</li>
+            <li><b>カーソルを出す</b>：Alt（もう一度で戻る）</li>
+            <li><b>飛ぶ（探索モード）</b>：Space／2回で着地</li>
             <li><b>マップ</b>：M</li>
             <li><b>ポーズ</b>：Esc</li>
           </ul>
@@ -228,11 +230,14 @@
             <li><b>視点</b>：画面の右側をなぞる</li>
             <li><b>ダッシュ</b>：ダッシュボタン（押すと切り替え）</li>
             <li><b>エレベーター</b>：表示されるボタンをタップ</li>
+            <li><b>しゃがむ・おとり</b>：右下のボタン</li>
+            <li><b>視点の切り替え</b>：右上の視点ボタン</li>
+            <li><b>飛ぶ（探索モード）</b>：飛ぶボタン（もう一度で着地）</li>
             <li><b>マップ</b>：右上のマップボタン</li>
           </ul>
         </div>
       </div>
-      <p class="help-tip"><b>ルール</b>：鬼に捕まったら即ゲームオーバー。制限時間まで逃げ切れば勝ち。ダッシュはスタミナを使い、切れるとしばらく走れません。ダッシュの足音は鬼に聞こえます。最初の10秒は鬼が止まっています。</p>
+      <p class="help-tip"><b>ルール</b>：ハンターは1Fセンターコートで待機していて、30秒後に放出されます（2分後に追加のハンター）。捕まると牢屋へ。なかまが助けに来れば出られますが、来なければゲームオーバー。制限時間まで逃げ切れば勝ち。ダッシュはスタミナを使い、ダッシュの足音はハンターに聞こえます。<b>60秒ごとに、あなたのだいたいの位置がハンターに送信されます</b>（マップの赤い円）。</p>
       <p class="help-tip">エスカレーターは、緑のランプがついている側から乗れます。鬼もエスカレーターを使います。エレベーターの中も安全ではありません（鬼がボタンを押して開けます）。トイレの個室は将来、隠れ場所になります。</p>
       <div class="btn-col"><button id="help-back" class="primary" type="button">もどる</button></div>
     </div>
