@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#16202c">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="超巨大ショッピングモールを舞台にした3D鬼ごっこ。鬼から10分間逃げ切ろう。made by hiro/ヒロ">
+<title>超巨大モール鬼ごっこ ～MEGA MALL TAG～</title>
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="game" aria-label="ゲーム画面"></canvas>
+  <div id="vignette"></div>
+
+  <!-- ===== プレイ中のHUD ===== -->
+  <div id="hud" class="hidden">
+    <div id="danger"></div>
+    <div id="hud-top">
+      <div id="floor-badge">1F</div>
+      <div id="loc-name">センターコート</div>
+    </div>
+    <!-- 鬼ごっこの情報（のこり時間・逃げている人数） -->
+    <div id="game-info" class="hidden">
+      <div id="timer">10:00</div>
+      <div id="left-count">逃げCPU <b id="left-n">20</b>人</div>
+    </div>
+    <div id="stamina" class="hidden"><div id="stamina-bar"><div id="stamina-fill"></div></div><span>スタミナ</span></div>
+    <div id="countdown" class="hidden"></div>
+    <div id="oni-dir" class="hidden"><div id="oni-dir-arrow"></div></div>
+    <div id="minimap-wrap"><canvas id="minimap" width="300" height="300"></canvas><div id="minimap-n">N</div></div>
+    <div id="crosshair"></div>
+    <div id="fps" class="hidden">-- fps</div>
+    <div id="toast"></div>
+    <button id="act-btn" class="hidden" type="button"></button>
+    <div id="ev-panel" class="hidden">
+      <div class="ev-title">エレベーター</div>
+      <div class="ev-now" id="ev-now">1F</div>
+      <button type="button" data-f="2">3F</button>
+      <button type="button" data-f="1">2F</button>
+      <button type="button" data-f="0">1F</button>
+    </div>
+    <div id="touch-ui" class="hidden">
+      <div id="joy-zone"></div>
+      <div id="look-zone"></div>
+      <div id="joy-base" class="hidden"><div id="joy-knob"></div></div>
+      <button id="btn-dash" type="button">ダッシュ</button>
+    </div>
+    <div id="hud-buttons">
+      <button id="btn-map" type="button" aria-label="マップ">マップ</button>
+      <button id="btn-pause" type="button" aria-label="ポーズ">&#10073;&#10073;</button>
+    </div>
+    <div id="pc-hint">クリックで視点操作 ／ WASD移動 ／ Shiftダッシュ ／ Eエレベーターを呼ぶ ／ Mマップ ／ Escポーズ</div>
+  </div>
+
+  <!-- ===== 全体マップ ===== -->
+  <div id="map-overlay" class="hidden">
+    <div id="map-head">
+      <div id="map-tabs">
+        <button type="button" data-f="0">1F</button>
+        <button type="button" data-f="1">2F</button>
+        <button type="button" data-f="2">3F</button>
+      </div>
+      <button id="map-close" type="button">とじる</button>
+    </div>
+    <div id="map-body"><canvas id="bigmap"></canvas></div>
+    <div id="map-legend">
+      <span><i style="background:#c9c3f2"></i>大型施設</span>
+      <span><i style="background:#8fd9c1"></i>大手店</span>
+      <span><i style="background:#dcdde2"></i>一般店</span>
+      <span><i style="background:#f6c46a"></i>トイレ</span>
+      <span><i style="background:#ef8a5d"></i>エスカレーター・EV</span>
+      <span><i style="background:#9fcbe3"></i>吹き抜け</span>
+      <span><i class="me"></i>あなた</span>
+    </div>
+  </div>
+
+  <!-- ===== タイトル ===== -->
+  <div id="title" class="screen">
+    <div class="panel title-panel">
+      <div class="logo">
+        <div class="logo-sub">MEGA MALL TAG</div>
+        <h1>超巨大モール<br>鬼ごっこ</h1>
+        <div class="logo-ver">鬼ごっこ版</div>
+      </div>
+      <p class="title-desc">約250軒のお店がならぶ3階建ての巨大モール。<br>徘徊する鬼から、制限時間まで逃げ切ろう！<br><small>（アイテム・隠れる機能は今後追加予定）</small></p>
+      <p class="title-record" id="title-record"></p>
+      <div id="load-box">
+        <div id="load-text">モールを建設中…</div>
+        <div id="load-bar"><div id="load-fill"></div></div>
+      </div>
+      <div class="btn-col">
+        <button id="btn-start" class="primary" type="button" disabled>準備中…</button>
+        <button id="btn-explore" type="button" disabled>探索モード（鬼なし）</button>
+        <button id="btn-rules" type="button">ルール設定</button>
+        <button id="btn-help" type="button">操作方法</button>
+        <button id="btn-settings" type="button">設定</button>
+      </div>
+      <div class="credit">
+        made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro/ヒロ</a>
+      </div>
+      <p class="disclaimer">※このサイトは非公式のファンメイド作品です。店名はすべて架空のパロディで、実在の企業・店舗・ブランドとは関係ありません。登場する名称に似た実在の名称は、各社の商標または登録商標です。</p>
+    </div>
+  </div>
+
+  <!-- ===== 設定 ===== -->
+  <div id="settings" class="screen hidden">
+    <div class="panel">
+      <h2>設定</h2>
+      <div class="set-row">
+        <div class="set-label">画質</div>
+        <div class="seg" id="set-quality">
+          <button type="button" data-v="low">低</button>
+          <button type="button" data-v="mid">中</button>
+          <button type="button" data-v="high">高</button>
+        </div>
+      </div>
+      <p class="set-note" id="quality-note"></p>
+      <div class="set-row">
+        <div class="set-label">視点の感度</div>
+        <input id="set-sens" type="range" min="0.3" max="2.5" step="0.1">
+        <span class="set-val" id="set-sens-v">1.0</span>
+      </div>
+      <div class="set-row">
+        <div class="set-label">音量</div>
+        <input id="set-vol" type="range" min="0" max="1" step="0.05">
+        <span class="set-val" id="set-vol-v">70</span>
+      </div>
+      <div class="set-row">
+        <div class="set-label">上下の視点を反転</div>
+        <div class="seg" id="set-invert">
+          <button type="button" data-v="0">しない</button>
+          <button type="button" data-v="1">する</button>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="set-label">FPS表示</div>
+        <div class="seg" id="set-fps">
+          <button type="button" data-v="0">なし</button>
+          <button type="button" data-v="1">あり</button>
+        </div>
+      </div>
+      <div class="btn-col"><button id="settings-back" class="primary" type="button">もどる</button></div>
+    </div>
+  </div>
+
+  <!-- ===== ルール設定 ===== -->
+  <div id="rules" class="screen hidden">
+    <div class="panel">
+      <h2>ルール設定</h2>
+      <div class="set-row"><div class="set-label">鬼の人数</div><input id="r-oniCount" type="range"><span class="set-val wide" id="r-oniCount-v"></span></div>
+      <div class="set-row"><div class="set-label">鬼の速さ</div><input id="r-oniSpeed" type="range"><span class="set-val wide" id="r-oniSpeed-v"></span></div>
+      <div class="set-row"><div class="set-label">鬼の視界</div><input id="r-oniVision" type="range"><span class="set-val wide" id="r-oniVision-v"></span></div>
+      <div class="set-row"><div class="set-label">鬼の賢さ</div><input id="r-oniSmart" type="range"><span class="set-val wide" id="r-oniSmart-v"></span></div>
+      <div class="set-row"><div class="set-label">逃げCPUの人数</div><input id="r-runnerCount" type="range"><span class="set-val wide" id="r-runnerCount-v"></span></div>
+      <div class="set-row"><div class="set-label">スタミナの量</div><input id="r-stamina" type="range"><span class="set-val wide" id="r-stamina-v"></span></div>
+      <div class="set-row"><div class="set-label">スタミナ回復</div><input id="r-staminaRegen" type="range"><span class="set-val wide" id="r-staminaRegen-v"></span></div>
+      <div class="set-row"><div class="set-label">制限時間</div><input id="r-timeMin" type="range"><span class="set-val wide" id="r-timeMin-v"></span></div>
+      <p class="set-note" id="rules-note"></p>
+      <p class="set-note">歩きは秒速4.0m、ダッシュは秒速7.0mです。逃げCPUや鬼が多いほど重くなります。</p>
+      <div class="btn-col">
+        <button id="rules-reset" type="button">おすすめに戻す</button>
+        <button id="rules-back" class="primary" type="button">もどる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 結果 ===== -->
+  <div id="result" class="screen hidden">
+    <div class="panel result-panel">
+      <h2 id="res-title">逃げ切り成功！</h2>
+      <p class="res-sub" id="res-sub"></p>
+      <div class="res-stats" id="res-stats"></div>
+      <div class="btn-col">
+        <button id="res-retry" class="primary" type="button">もう一度あそぶ</button>
+        <button id="res-totitle" type="button">タイトルへもどる</button>
+      </div>
+      <div class="credit">made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro/ヒロ</a></div>
+    </div>
+  </div>
+
+  <!-- ===== 操作方法 ===== -->
+  <div id="help" class="screen hidden">
+    <div class="panel">
+      <h2>操作方法</h2>
+      <div class="help-grid">
+        <div class="help-col">
+          <h3>パソコン</h3>
+          <ul>
+            <li><b>移動</b>：WASD／矢印キー</li>
+            <li><b>視点</b>：マウス（画面をクリック）</li>
+            <li><b>ダッシュ</b>：Shift</li>
+            <li><b>エレベーターを呼ぶ</b>：E</li>
+            <li><b>行き先の階</b>：1／2／3キー</li>
+            <li><b>マップ</b>：M</li>
+            <li><b>ポーズ</b>：Esc</li>
+          </ul>
+        </div>
+        <div class="help-col">
+          <h3>スマホ</h3>
+          <ul>
+            <li><b>移動</b>：画面の左側をなぞる</li>
+            <li><b>視点</b>：画面の右側をなぞる</li>
+            <li><b>ダッシュ</b>：ダッシュボタン（押すと切り替え）</li>
+            <li><b>エレベーター</b>：表示されるボタンをタップ</li>
+            <li><b>マップ</b>：右上のマップボタン</li>
+          </ul>
+        </div>
+      </div>
+      <p class="help-tip"><b>ルール</b>：鬼に捕まったら即ゲームオーバー。制限時間まで逃げ切れば勝ち。ダッシュはスタミナを使い、切れるとしばらく走れません。ダッシュの足音は鬼に聞こえます。最初の10秒は鬼が止まっています。</p>
+      <p class="help-tip">エスカレーターは、緑のランプがついている側から乗れます。鬼もエスカレーターを使います。エレベーターの中も安全ではありません（鬼がボタンを押して開けます）。トイレの個室は将来、隠れ場所になります。</p>
+      <div class="btn-col"><button id="help-back" class="primary" type="button">もどる</button></div>
+    </div>
+  </div>
+
+  <!-- ===== ポーズ ===== -->
+  <div id="pause" class="screen hidden">
+    <div class="panel">
+      <h2>ポーズ</h2>
+      <div class="btn-col">
+        <button id="pause-resume" class="primary" type="button">つづける</button>
+        <button id="pause-retry" type="button">最初からやり直す</button>
+        <button id="pause-settings" type="button">設定</button>
+        <button id="pause-help" type="button">操作方法</button>
+        <button id="pause-title" type="button">タイトルへもどる</button>
+      </div>
+      <div class="credit">made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro/ヒロ</a></div>
+    </div>
+  </div>
+
+  <div id="rotate-hint" class="hidden">横向きにすると遊びやすいよ</div>
+
+  <div id="boot-error" class="hidden">
+    <div class="panel">
+      <h2>読み込みに失敗しました</h2>
+      <p id="boot-error-msg">通信環境を確認して、ページを再読み込みしてください。</p>
+      <div class="btn-col"><button type="button" onclick="location.reload()">再読み込み</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ダブルタップ拡大・ピンチ拡大・長押しメニューを防ぐ（iPhone Safari対策）
+  (function () {
+    var last = 0;
+    document.addEventListener('touchend', function (e) {
+      var now = Date.now();
+      if (now - last < 350 && !(e.target && e.target.closest && e.target.closest('a'))) e.preventDefault();
+      last = now;
+    }, { passive: false });
+    document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
+    document.addEventListener('gesturechange', function (e) { e.preventDefault(); }, { passive: false });
+    document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    document.addEventListener('dblclick', function (e) { e.preventDefault(); }, { passive: false });
+    // 読み込みが止まった時の案内
+    setTimeout(function () {
+      if (!window.__mallBoot) {
+        var el = document.getElementById('boot-error');
+        if (el) el.classList.remove('hidden');
+      }
+    }, 20000);
+  })();
+</script>
+<script type="module" src="./script.js"></script>
+</body>
+</html>
