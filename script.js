@@ -33,9 +33,9 @@ const CONFIG = {
   timeLimitSec: 600,
   // 画質ごとの設定。post=後処理 ao=隅の陰 bloom=光のにじみ refl=床の映り込み msaa=ふちのギザギザ取り
   quality: {
-    low:  { prMax: 1.0,  prScale: 0.85, far: 150, fogNear: 50,  crowd: 44,  aniso: 2, spray: false, loadR: 24, post: false, ao: false, bloom: false, refl: false, msaa: 0 },
-    mid:  { prMax: 1.5,  prScale: 1.0,  far: 240, fogNear: 90,  crowd: 104, aniso: 4, spray: true,  loadR: 32, post: true,  ao: false, bloom: true,  refl: false, msaa: 4 },
-    high: { prMax: 1.75, prScale: 1.0,  far: 380, fogNear: 140, crowd: 160, aniso: 8, spray: true,  loadR: 40, post: true,  ao: true, aoScale: 0.5, aoSamples: 12, bloom: true, refl: true, msaa: 4 },
+    low:  { prMax: 1.0,  prScale: 0.85, far: 150, fogNear: 50,  crowd: 31,  aniso: 2, spray: false, loadR: 24, post: false, ao: false, bloom: false, refl: false, msaa: 0 },
+    mid:  { prMax: 1.5,  prScale: 1.0,  far: 240, fogNear: 90,  crowd: 73,  aniso: 4, spray: true,  loadR: 32, post: true,  ao: false, bloom: true,  refl: false, msaa: 4 },
+    high: { prMax: 1.75, prScale: 1.0,  far: 380, fogNear: 140, crowd: 112, aniso: 8, spray: true,  loadR: 40, post: true,  ao: true, aoScale: 0.5, aoSamples: 12, bloom: true, refl: true, msaa: 4 },
   },
 };
 const CROWD_MAX = 160;
@@ -44,7 +44,7 @@ const CROWD_MAX = 160;
 // 2. 保存する設定（壊れていても起動できるようにする）
 // ---------------------------------------------------------
 const SETTINGS_KEY = 'megaMallTag.settings.v1';
-const DEFAULT_SETTINGS = { quality: 'mid', sens: 1.0, vol: 0.7, invertY: false, showFps: false };
+const DEFAULT_SETTINGS = { quality: 'mid', sens: 1.0, vol: 0.7, invertY: false, showFps: false, view: 0 };
 function loadSettings() {
   const s = { ...DEFAULT_SETTINGS };
   try {
@@ -57,6 +57,7 @@ function loadSettings() {
       if (typeof o.vol === 'number' && isFinite(o.vol)) s.vol = Math.min(1, Math.max(0, o.vol));
       if (typeof o.invertY === 'boolean') s.invertY = o.invertY;
       if (typeof o.showFps === 'boolean') s.showFps = o.showFps;
+      if (o.view === 0 || o.view === 1 || o.view === 2) s.view = o.view;   // 0=一人称 1=三人称（前から） 2=三人称（うしろから）
     }
   } catch (e) {
     try { localStorage.removeItem(SETTINGS_KEY); } catch (e2) { /* 何もしない */ }
@@ -4414,7 +4415,8 @@ function buildElevators() {
   const startFloors = [0, 2, 1, 0];
   EV_SITES.forEach((site, i) => {
     const r = evRects(site);
-    const ev = { site, r, y: LEVEL[startFloors[i]], atF: startFloors[i], targetF: startFloors[i], queue: [], state: 'idle', door: 0, timer: 0, landing: [], cabDoors: [] };
+    const ev = { site, r, y: LEVEL[startFloors[i]], atF: startFloors[i], targetF: startFloors[i], queue: [], state: 'idle', door: 0, timer: 0, landing: [], cabDoors: [],
+      riders: [], claim: null, hold: 0, service: 0, lamps: [], lampKey: '' };
     const { cx, cz } = site;
     const [dx, dz] = r.dir;
     const ax = dz !== 0 ? 1 : 0, az = dx !== 0 ? 1 : 0;   // ドアの幅の向き
@@ -4506,11 +4508,48 @@ function buildElevators() {
       ev.landing.push(arr);
     }
     ev.ax = ax; ev.az = az;
+    // 乗り場の上の階数ランプ（いまの階と、動いている向き）
+    for (let f = 0; f < FLOORS; f++) {
+      const cv = document.createElement('canvas'); cv.width = 128; cv.height = 48;
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.23), new THREE.MeshBasicMaterial({ map: tex }));
+      m.position.set(cx + dx * (EV_HALF + 0.07), LEVEL[f] + 2.62, cz + dz * (EV_HALF + 0.07));
+      m.rotation.y = Math.atan2(dx, dz);
+      scene.add(m);
+      ev.lamps.push({ cv, tex, m });
+    }
     evs.push(ev);
   });
 }
+// 乗り場の外で待つ所（ドアの正面）
+function evDoorOut(ev, k) {
+  const [dx, dz] = ev.r.dir, o = EV_HALF + (k === undefined ? 0.9 : k);
+  return [ev.site.cx + dx * o, ev.site.cz + dz * o];
+}
+// いまの階（動いている時は近い階）
+function evCurFloor(ev) {
+  if (ev.state !== 'moving') return ev.atF;
+  return ev.y < (LEVEL[0] + LEVEL[1]) / 2 ? 0 : ev.y < (LEVEL[1] + LEVEL[2]) / 2 ? 1 : 2;
+}
+function updateEvLamps(ev) {
+  const cur = evCurFloor(ev);
+  const dir = ev.state === 'moving' ? (LEVEL[ev.targetF] > ev.y ? 1 : -1) : 0;
+  const key = cur + ':' + dir + ':' + (ev.service > 0 ? 1 : 0);
+  if (key === ev.lampKey) return;
+  ev.lampKey = key;
+  for (const L of ev.lamps) {
+    const g = L.cv.getContext('2d');
+    g.fillStyle = '#0b0c10'; g.fillRect(0, 0, 128, 48);
+    g.fillStyle = ev.service > 0 ? '#ff4040' : '#ffb547';
+    g.font = `900 30px ${JP_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (ev.service > 0) g.fillText('点検中', 64, 25);
+    else g.fillText((dir > 0 ? '▲' : dir < 0 ? '▼' : '') + FLOOR_NAMES[cur], 64, 25);
+    L.tex.needsUpdate = true;
+  }
+}
 function evAt(x, z) { for (const ev of evs) if (inRect(x, z, ev.r.cab, 0.001) || inRect(x, z, ev.r.door, 0.001)) return ev; return null; }
 function evCall(ev, f) {
+  if (ev.service > 0) return;   // 点検中は動かない
   if (ev.atF === f && ev.state !== 'moving') {
     if (ev.state === 'closing' || ev.state === 'idle') ev.state = 'opening';
     else if (ev.state === 'open') ev.timer = Math.max(ev.timer, 2.0);
@@ -4525,6 +4564,13 @@ function playerInDoorway(ev) {
 }
 function updateElevators(dt) {
   for (const ev of evs) {
+    ev.hold = Math.max(0, ev.hold - dt);   // 鬼が乗り降りしている間はドアを閉めない
+    if (ev.service > 0) {
+      // 点検中：いまの階でドアを開けたまま止まる
+      ev.service -= dt;
+      if (ev.state !== 'moving') { ev.queue.length = 0; if (ev.state === 'idle' || ev.state === 'closing') ev.state = 'opening'; if (ev.state === 'open') ev.timer = Math.max(ev.timer, 0.5); }
+      if (ev.service <= 0) { ev.service = 0; if (ev.state === 'open') ev.timer = Math.min(ev.timer, 1.5); }
+    }
     switch (ev.state) {
       case 'idle':
         if (ev.queue.length) {
@@ -4535,7 +4581,16 @@ function updateElevators(dt) {
         break;
       case 'moving': {
         const ty = LEVEL[ev.targetF], d = ty - ev.y, st = CONFIG.elevatorSpeed * dt;
-        if (Math.abs(d) <= st) { ev.y = ty; ev.atF = ev.targetF; ev.state = 'opening'; if (player.cab === ev) { player.f = ev.atF; sfxDing(); } }
+        if (Math.abs(d) <= st) {
+          ev.y = ty; ev.atF = ev.targetF; ev.state = 'opening';
+          for (const a of ev.riders) a.f = ev.atF;
+          if (player.cab === ev) { player.f = ev.atF; sfxDing(); }
+          else if (!player.ride && player.f === ev.atF) {
+            // 近くにいれば「ポーン」と鳴る（だれが乗っているかは、開くまでわからない）
+            const [ox, oz] = evDoorOut(ev);
+            if (Math.hypot(player.x - ox, player.z - oz) < 16) sfxDing();
+          }
+        }
         else ev.y += Math.sign(d) * st;
         break;
       }
@@ -4546,15 +4601,17 @@ function updateElevators(dt) {
       case 'open':
         ev.timer -= dt;
         if (playerInDoorway(ev)) ev.timer = Math.max(ev.timer, 1.2);
+        if (ev.hold > 0) ev.timer = Math.max(ev.timer, 0.6);
         if (ev.timer <= 0) ev.state = 'closing';
         break;
       case 'closing':
-        if (playerInDoorway(ev)) { ev.state = 'opening'; break; }
+        if (playerInDoorway(ev) || ev.hold > 0) { ev.state = 'opening'; break; }
         ev.door = Math.max(0, ev.door - dt / CONFIG.elevatorDoorTime);
         if (ev.door <= 0) ev.state = 'idle';
         break;
     }
     ev.cab.position.y = ev.y;
+    updateEvLamps(ev);
     const open = ev.door * (EV_DOOR_HW - 0.04);
     for (const d of ev.cabDoors) { d.m.position.x = d.bx + ev.ax * d.sg * open; d.m.position.z = d.bz + ev.az * d.sg * open; }
     for (let f = 0; f < FLOORS; f++) {
@@ -4667,6 +4724,87 @@ function personGeometry(female) {
   v0 = bt.vc; sphere(B, 'x', 0, 0, 1.585, 0, 0.098, 0xffffff, 14, 10, 0.118); tag(v0, 2, 0);
   v0 = bt.vc; sphere(B, 'x', 0, 0, 1.625, 0.014, 0.106, 0xffffff, 14, 10, 0.098); tag(v0, 3, 0);
   if (female) { v0 = bt.vc; lathe(bt, 0, 0.04, [{ y: 1.3, rx: 0.1, rz: 0.06 }, { y: 1.5, rx: 0.115, rz: 0.08 }, { y: 1.62, rx: 0.1, rz: 0.08 }], 12, 0xffffff); tag(v0, 3, 0); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(bt.p.out(), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(bt.n.out(), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(bt.c.out(), 3));
+  g.setAttribute('aPart', new THREE.BufferAttribute(bt.u.out(), 2));
+  g.setIndex(new THREE.BufferAttribute(bt.i.out(), 1));
+  g.computeBoundingSphere();
+  return g;
+}
+// ---- ブロック風の人（プレイヤー・逃げCPU・ハンター）。手足の振り方は買い物客と同じしくみ ----
+//  hunter=true：黒スーツ・白シャツに黒ネクタイ・サングラス・赤い腕章・背中に白い「HUNTER」
+const PIX_FONT = {
+  H: ['101', '101', '111', '101', '101'], U: ['101', '101', '101', '101', '111'], N: ['1001', '1101', '1011', '1001', '1001'],
+  T: ['111', '010', '010', '010', '010'], E: ['111', '100', '110', '100', '111'], R: ['110', '101', '110', '101', '101'],
+};
+function blockyGeometry(hunter) {
+  const B = new Builder(false);
+  const bt = B.b('x', 0, 0);
+  const tag = (from, slot, grp) => { for (let v = from; v < bt.vc; v++) { bt.u.a[v * 2] = slot; bt.u.a[v * 2 + 1] = grp; } };
+  const W = 0xffffff;
+  let v0;
+  // 足（ズボン）と靴
+  for (const [sx, grp] of [[-1, 1], [1, 2]]) {
+    const lx = sx * 0.105;
+    v0 = bt.vc; box(B, 'x', 0, lx - 0.1, 0.09, -0.11, lx + 0.1, 0.9, 0.11, W, { ao: 0.92 }); tag(v0, 1, grp);
+    v0 = bt.vc; box(B, 'x', 0, lx - 0.104, 0, -0.135, lx + 0.104, 0.1, 0.114, hunter ? 0x0d0d10 : 0x3b3a40, { ao: 0.9 }); tag(v0, 4, grp);
+  }
+  // 胴体（服）
+  v0 = bt.vc; box(B, 'x', 0, -0.21, 0.86, -0.115, 0.21, 1.42, 0.115, W, { ao: 0.9 }); tag(v0, 0, 0);
+  if (hunter) {
+    // 白いシャツのえりと黒いネクタイ
+    v0 = bt.vc; box(B, 'x', 0, -0.065, 1.2, -0.121, 0.065, 1.42, -0.114, 0xf2f2f2, { ao: 1 }); tag(v0, 4, 0);
+    v0 = bt.vc; box(B, 'x', 0, -0.024, 0.98, -0.127, 0.024, 1.38, -0.119, 0x08080a, { ao: 1 }); tag(v0, 4, 0);
+    // 背中の「HUNTER」（白いドット文字。うしろから読めるよう、-x から +x へ並べる）
+    const word = 'HUNTER', px = 0.0158;
+    let wpx = 0; for (const ch of word) wpx += PIX_FONT[ch][0].length + 1; wpx -= 1;
+    let cx = -wpx * px / 2;
+    const yTop = 1.28;
+    for (const ch of word) {
+      const rows = PIX_FONT[ch], w = rows[0].length;
+      for (let r = 0; r < 5; r++) {
+        // 横につながったドットは1つの箱にまとめる
+        let c = 0;
+        while (c < w) {
+          if (rows[r][c] !== '1') { c++; continue; }
+          let e = c; while (e + 1 < w && rows[r][e + 1] === '1') e++;
+          // うしろから見ると左右が逆になるので、xを反転して置く
+          const x0 = -(cx + (e + 1) * px), x1 = -(cx + c * px);
+          v0 = bt.vc; box(B, 'x', 0, x0, yTop - (r + 1) * px, 0.114, x1, yTop - r * px, 0.121, 0xffffff, { ao: 1 }); tag(v0, 4, 0);
+          c = e + 1;
+        }
+      }
+      cx += (w + 1) * px;
+    }
+  }
+  // 腕（そで）と手
+  for (const [sx, grp] of [[-1, 3], [1, 4]]) {
+    const ax = sx * 0.3;
+    v0 = bt.vc; box(B, 'x', 0, ax - 0.09, 1.0, -0.09, ax + 0.09, 1.42, 0.09, W, { ao: 0.9 }); tag(v0, 0, grp);
+    v0 = bt.vc; box(B, 'x', 0, ax - 0.085, 0.84, -0.085, ax + 0.085, 1.0, 0.085, W, { ao: 0.92 }); tag(v0, 2, grp);
+    if (hunter && sx < 0) { v0 = bt.vc; box(B, 'x', 0, ax - 0.096, 1.2, -0.096, ax + 0.096, 1.29, 0.096, 0xd41a1a, { ao: 1 }); tag(v0, 4, grp); }
+  }
+  // 頭（肌）と髪
+  v0 = bt.vc; box(B, 'x', 0, -0.2, 1.42, -0.2, 0.2, 1.82, 0.2, W, { ao: 0.95 }); tag(v0, 2, 0);
+  v0 = bt.vc; box(B, 'x', 0, -0.207, 1.73, -0.207, 0.207, 1.84, 0.207, W, { ao: 1 }); tag(v0, 3, 0);
+  if (!hunter) {
+    v0 = bt.vc; box(B, 'x', 0, -0.207, 1.5, 0.12, 0.207, 1.74, 0.207, W, { ao: 1 }); tag(v0, 3, 0);
+    v0 = bt.vc; box(B, 'x', 0, -0.207, 1.69, -0.209, 0.207, 1.74, -0.19, W, { ao: 1 }); tag(v0, 3, 0);
+    // 目（白目＋黒目）
+    for (const sx of [-1, 1]) {
+      v0 = bt.vc; box(B, 'x', 0, sx * 0.045, 1.6, -0.206, sx * 0.12, 1.65, -0.2, 0xf4f4f4, { ao: 1 }); tag(v0, 4, 0);
+      v0 = bt.vc; box(B, 'x', 0, sx * 0.045, 1.6, -0.209, sx * 0.08, 1.65, -0.204, 0x2a3550, { ao: 1 }); tag(v0, 4, 0);
+    }
+    v0 = bt.vc; box(B, 'x', 0, -0.05, 1.51, -0.205, 0.05, 1.535, -0.199, 0x9a5a4a, { ao: 1 }); tag(v0, 4, 0);
+  } else {
+    v0 = bt.vc; box(B, 'x', 0, -0.207, 1.66, 0.15, 0.207, 1.74, 0.207, W, { ao: 1 }); tag(v0, 3, 0);
+    // サングラス
+    v0 = bt.vc; box(B, 'x', 0, -0.19, 1.585, -0.214, 0.19, 1.665, -0.199, 0x050507, { ao: 1 }); tag(v0, 4, 0);
+    for (const sx of [-1, 1]) { v0 = bt.vc; box(B, 'x', 0, sx * 0.2, 1.62, -0.2, sx * 0.21, 1.65, 0.05, 0x050507, { ao: 1 }); tag(v0, 4, 0); }
+    v0 = bt.vc; box(B, 'x', 0, -0.055, 1.505, -0.205, 0.055, 1.525, -0.199, 0x6a3a32, { ao: 1 }); tag(v0, 4, 0);
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(bt.p.out(), 3));
   g.setAttribute('normal', new THREE.BufferAttribute(bt.n.out(), 3));
@@ -5292,6 +5430,8 @@ const RULE_DEFS = {
   stamina:      { min: 3,   max: 15,  step: 0.5, def: 8 },
   staminaRegen: { min: 0.5, max: 2.0, step: 0.1, def: 1.0 },
   timeMin:      { min: 3,   max: 20,  step: 1,   def: 10 },
+  releaseSec:   { min: 10,  max: 60,  step: 5,   def: 30 },   // ハンター放出までの秒数
+  wave2Min:     { min: 0,   max: 5,   step: 0.5, def: 2 },    // 追加ハンターを放出するまでの分（0=なし）
 };
 function defaultRules() { const o = {}; for (const k in RULE_DEFS) o[k] = RULE_DEFS[k].def; return o; }
 function loadRules() {
@@ -5315,11 +5455,11 @@ const rules = loadRules();
 // ---- 記録（勝った回数・最長の逃げ時間） ----
 const RECORD_KEY = 'megaMallTag.record.v1';
 function loadRecord() {
-  const r = { plays: 0, wins: 0, best: 0 };
+  const r = { plays: 0, wins: 0, best: 0, coins: 0 };
   try {
     const o = JSON.parse(localStorage.getItem(RECORD_KEY) || 'null');
     if (o && typeof o === 'object') {
-      for (const k of ['plays', 'wins', 'best']) if (typeof o[k] === 'number' && isFinite(o[k]) && o[k] >= 0) r[k] = o[k];
+      for (const k of ['plays', 'wins', 'best', 'coins']) if (typeof o[k] === 'number' && isFinite(o[k]) && o[k] >= 0) r[k] = o[k];
     }
   } catch (e) { /* 壊れていたら0から */ }
   return r;
@@ -5402,17 +5542,21 @@ function buildNav() {
   PORTALS.length = 0; PORTAL_AT.clear();
   for (const s of ESC_SITES) {
     for (let f = 0; f < 2; f++) {
-      const add = (fa, pa, qa, fb, pb, qb, up) => {
+      // up=進む向き（上へ） / rev=ベルトと逆向きに歩く（鬼だけが使う。プレイヤーもできるので）
+      const add = (fa, pa, qa, fb, pb, qb, up, rev) => {
         const [xa, za] = escPt(s, pa, qa), [xb, zb] = escPt(s, pb, qb);
         const na = navNearest(fa, xa, za, 4), nb = navNearest(fb, xb, zb, 4);
         if (na < 0 || nb < 0) return;
-        const P = { fa, xa, za, na: fa * NN + na, fb, xb, zb, nb: fb * NN + nb, cost: ESC_LEN * 0.75 + 1.5, site: s, up, from: f };
+        const P = { fa, xa, za, na: fa * NN + na, fb, xb, zb, nb: fb * NN + nb, cost: rev ? ESC_LEN * 1.6 + 2.5 : ESC_LEN * 0.75 + 1.5, site: s, up, from: f, rev: !!rev, lane: qa };
         PORTALS.push(P);
         if (!PORTAL_AT.has(P.na)) PORTAL_AT.set(P.na, []);
         PORTAL_AT.get(P.na).push(P);
       };
       add(f, -0.75, -LANE_C, f + 1, ESC_LEN + 0.75, -LANE_C, true);
       add(f + 1, ESC_LEN + 0.75, LANE_C, f, -0.75, LANE_C, false);
+      // 逆走（上りレーンを下る・下りレーンを上る）
+      add(f + 1, ESC_LEN + 0.75, -LANE_C, f, -0.75, -LANE_C, false, true);
+      add(f, -0.75, LANE_C, f + 1, ESC_LEN + 0.75, LANE_C, true, true);
     }
   }
   // 区画ごとの巡回先（通路・店の中・トイレ）
@@ -5592,6 +5736,7 @@ function stepPathQuery(q, deadline) {
     }
     const pl = PORTAL_AT.get(n);
     if (pl) for (const P of pl) {
+      if (P.rev && q.a.kind !== 'oni') continue;   // 逆走は鬼だけ
       const m = P.nb;
       if (AS.done[m] === gen) continue;
       const g = g0 + P.cost;
@@ -5690,6 +5835,8 @@ const G = {
   noise: null, danger: 0, dangerShown: 0, spottedCount: 0, dist: 0,
   heartT: 0, caughtBy: null, caughtT: 0, result: null, warned60: false, warned10: 0, chasing: false, lastLeft: -1,
   meshes: null, fx: [],
+  hbox: false, hboxMesh: null, hboxSign: null, countTotal: 0, bcT: 0,
+  wave2Left: 0, wave2At: 0, wave2Warned: false, wave2Beep: 0,
 };
 // 当たり判定（エレベーターのかごには入らない）
 function agentBlocked(f, x, z, r) {
@@ -5721,12 +5868,14 @@ function makeAgent(kind, f, x, z, i) {
 
 // ---- 見た目（買い物客と同じ人型を使い、鬼はツノと光る目をつける） ----
 const AGENT_MAX = 40, ONI_MAX = 10;
+const ONI_CLASSIC = false;   // true にすると、むかしの鬼（ツノと光る目）にもどる
 function buildAgentMeshes() {
   if (G.meshes) return;
   const mat = crowd.people[0].material;
   const M = { body: [], shadow: null, horn: null, eye: null };
-  for (const female of [false, true]) {
-    const g = personGeometry(female);
+  // 0=ふつうの人（ブロック風） 1=ハンター（ブロック風・黒スーツ）
+  for (const hunter of [false, true]) {
+    const g = blockyGeometry(hunter);
     for (const a of ['iShirt', 'iPants', 'iSkin', 'iHair']) g.setAttribute(a, new THREE.InstancedBufferAttribute(new Float32Array(AGENT_MAX * 3), 3));
     const w = new THREE.InstancedBufferAttribute(new Float32Array(AGENT_MAX * 2), 2); w.setUsage(THREE.DynamicDrawUsage); g.setAttribute('iWalk', w);
     const m = new THREE.InstancedMesh(g, mat, AGENT_MAX);
@@ -5751,6 +5900,21 @@ function buildAgentMeshes() {
   M.eye = new THREE.InstancedMesh(eg, em, ONI_MAX * 2);
   M.eye.frustumCulled = false; M.eye.count = 0; M.eye.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(M.eye);
+  // プレイヤー自身（三人称の時だけ見える）
+  {
+    const g = blockyGeometry(false);
+    for (const a of ['iShirt', 'iPants', 'iSkin', 'iHair']) g.setAttribute(a, new THREE.InstancedBufferAttribute(new Float32Array(3), 3));
+    const w = new THREE.InstancedBufferAttribute(new Float32Array(2), 2); w.setUsage(THREE.DynamicDrawUsage); g.setAttribute('iWalk', w);
+    const me = new THREE.InstancedMesh(g, mat, 1);
+    me.frustumCulled = false; me.count = 0; me.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const A = g.attributes, setC = (att, hex) => { _col.setHex(hex); att.setXYZ(0, _col.r, _col.g, _col.b); att.needsUpdate = true; };
+    setC(A.iShirt, 0x1fb39a); setC(A.iPants, 0x2d4f86); setC(A.iSkin, 0xeec6a3); setC(A.iHair, 0x3a2a1e);
+    scene.add(me);
+    M.me = me;
+    const ms = new THREE.Mesh(crowd.shadow.geometry, crowd.shadow.material);
+    ms.renderOrder = 1; ms.visible = false; scene.add(ms);
+    M.meShadow = ms;
+  }
   G.meshes = M;
 }
 const RUN_SHIRTS = [0xffd21f, 0xb8f02a, 0x38e1ff, 0xff8a1f, 0xff5fa2, 0x9b7bff];
@@ -5761,13 +5925,13 @@ function paintAgents() {
   const hairs = [0x1a1411, 0x241a14, 0x3a2a1e, 0x6b4a32, 0x2b2b2b];
   const slots = [0, 0];
   for (const a of G.agents) {
-    const fem = a.kind === 'run' && R.chance(0.45);
-    a.mi = fem ? 1 : 0; a.slot = slots[a.mi]++;
+    a.mi = a.kind === 'oni' ? 1 : 0; a.slot = slots[a.mi]++;
     const m = M.body[a.mi], A = m.geometry.attributes, k = a.slot;
     const setC = (att, hex) => { _col.setHex(hex); att.setXYZ(k, _col.r, _col.g, _col.b); };
     if (a.kind === 'oni') {
-      setC(A.iShirt, 0x8e0d12); setC(A.iPants, 0x14151a); setC(A.iSkin, 0xc8392b); setC(A.iHair, 0x101012);
-      a.scale = 1.13;
+      // ハンター：黒いスーツ・黒ズボン・黒い短髪
+      setC(A.iShirt, 0x17181d); setC(A.iPants, 0x111216); setC(A.iSkin, R.pick(skins)); setC(A.iHair, 0x0c0c0e);
+      a.scale = 1.06;
     } else {
       setC(A.iShirt, RUN_SHIRTS[a.idx % RUN_SHIRTS.length]); setC(A.iPants, R.pick(pants)); setC(A.iSkin, R.pick(skins)); setC(A.iHair, R.pick(hairs));
       a.scale = R.f(0.94, 1.04);
@@ -5785,13 +5949,13 @@ function drawAgents() {
   for (const a of G.agents) {
     const m = M.body[a.mi], k = a.slot;
     cnt[a.mi] = Math.max(cnt[a.mi], k + 1);
-    if (!a.alive) { _ao.position.set(0, -50, 0); _ao.scale.setScalar(0.001); _ao.rotation.set(0, 0, 0); _ao.updateMatrix(); m.setMatrixAt(k, _ao.matrix); continue; }
+    if (!a.alive && !a.jailed) { _ao.position.set(0, -50, 0); _ao.scale.setScalar(0.001); _ao.rotation.set(0, 0, 0); _ao.updateMatrix(); m.setMatrixAt(k, _ao.matrix); continue; }
     const sc = a.scale;
     const bob = Math.abs(Math.sin(a.phase)) * 0.035 * sc * Math.min(1, a.amp / 0.5);
     _ao.position.set(a.x, a.y + bob, a.z); _ao.rotation.set(a.lean || 0, a.yaw, 0); _ao.scale.setScalar(sc); _ao.updateMatrix();
     m.setMatrixAt(k, _ao.matrix);
     m.geometry.attributes.iWalk.setXY(k, a.phase, a.amp);
-    if (a.kind === 'oni' && hi < ONI_MAX) {
+    if (ONI_CLASSIC && a.kind === 'oni' && hi < ONI_MAX) {
       _am.copy(_ao.matrix);
       for (const sx of [-1, 1]) {
         _ao.position.set(sx * 0.055, 1.66, -0.02); _ao.rotation.set(-0.25, 0, -sx * 0.35); _ao.scale.setScalar(1); _ao.updateMatrix();
@@ -5815,6 +5979,612 @@ function hideAgents() {
   const M = G.meshes;
   if (!M) return;
   M.body[0].count = 0; M.body[1].count = 0; M.shadow.count = 0; M.horn.count = 0; M.eye.count = 0;
+  if (M.me) { M.me.count = 0; M.meShadow.visible = false; }
+}
+
+// ---------------------------------------------------------
+// ハンターボックス（1Fセンターコートの噴水のまわりで、放出まで待機する）
+// ---------------------------------------------------------
+const HBOX = { f: 0, cx: PLAZA.cx, cz: PLAZA.cz, r: 10.2, wait: 7.6 };
+// 待機中は、プレイヤーと逃げCPUは柵の中に入れない
+function hboxHit(f, x, z, r) {
+  return !!G.hbox && f === HBOX.f && Math.hypot(x - HBOX.cx, z - HBOX.cz) < HBOX.r + r;
+}
+// ハンターが並ぶ場所（噴水のまわりの輪の上。通れる所だけ）
+function hboxSpots(n) {
+  const out = [];
+  for (const rr of [HBOX.wait, HBOX.wait + 0.8, HBOX.wait + 1.5]) {
+    const cand = [];
+    for (let k = 0; k < 72; k++) {
+      const a = (k / 72) * Math.PI * 2;
+      const x = HBOX.cx + Math.cos(a) * rr, z = HBOX.cz + Math.sin(a) * rr;
+      if (!spotOk(HBOX.f, x, z) || agentBlocked(HBOX.f, x, z, AGENT_R + 0.1)) continue;
+      cand.push([x, z]);
+    }
+    // 輪の上でなるべく等間隔になるように選ぶ
+    const want = n - out.length;
+    if (cand.length && want > 0) {
+      const stepK = Math.max(1, Math.floor(cand.length / want));
+      for (let i = 0; i < cand.length && out.length < n; i += stepK) {
+        const c = cand[i];
+        if (out.some((o) => Math.hypot(o[0] - c[0], o[1] - c[1]) < 1.4)) continue;
+        out.push(c);
+      }
+    }
+    if (out.length >= n) break;
+  }
+  // それでも足りなければ、柵の外の近くでも
+  for (let t = 0; t < 400 && out.length < n; t++) {
+    const a = Math.random() * Math.PI * 2, rr = HBOX.r - 1 - Math.random() * 3;
+    const x = HBOX.cx + Math.cos(a) * rr, z = HBOX.cz + Math.sin(a) * rr;
+    if (!spotOk(HBOX.f, x, z)) continue;
+    if (out.some((o) => Math.hypot(o[0] - x, o[1] - z) < 1.2)) continue;
+    out.push([x, z]);
+  }
+  return out;
+}
+// 柵（赤白のポール＋ロープ＋床の光る輪＋看板）。待機中だけ見せる
+function buildHboxMesh() {
+  if (G.hboxMesh) return G.hboxMesh;
+  const grp = new THREE.Group();
+  const y0 = LEVEL[HBOX.f];
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0xd8262b, roughness: 0.5, metalness: 0.2 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.4, metalness: 0.3 });
+  const ropeMat = new THREE.MeshBasicMaterial({ color: 0xff3030 });
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x2b2d33, roughness: 0.6, metalness: 0.4 });
+  const N = 30, poles = [];
+  for (let k = 0; k < N; k++) {
+    const a = (k / N) * Math.PI * 2;
+    const x = HBOX.cx + Math.cos(a) * HBOX.r, z = HBOX.cz + Math.sin(a) * HBOX.r;
+    const ok = cellCode(HBOX.f, x, z) === C_WALK;
+    poles.push(ok ? [x, z] : null);
+  }
+  const poleG = new THREE.CylinderGeometry(0.035, 0.035, 0.95, 8);
+  const capG = new THREE.SphereGeometry(0.055, 10, 8);
+  const baseG = new THREE.CylinderGeometry(0.17, 0.19, 0.04, 14);
+  const cnt = poles.filter(Boolean).length;
+  const mPole = new THREE.InstancedMesh(poleG, poleMat, cnt), mCap = new THREE.InstancedMesh(capG, capMat, cnt), mBase = new THREE.InstancedMesh(baseG, baseMat, cnt);
+  const o = new THREE.Object3D();
+  let i = 0;
+  for (const p of poles) {
+    if (!p) continue;
+    o.position.set(p[0], y0 + 0.475, p[1]); o.updateMatrix(); mPole.setMatrixAt(i, o.matrix);
+    o.position.set(p[0], y0 + 0.97, p[1]); o.updateMatrix(); mCap.setMatrixAt(i, o.matrix);
+    o.position.set(p[0], y0 + 0.02, p[1]); o.updateMatrix(); mBase.setMatrixAt(i, o.matrix);
+    i++;
+  }
+  grp.add(mPole, mCap, mBase);
+  // ロープ（となりのポールどうしをつなぐ。少したるませる）
+  const ropeG = new THREE.CylinderGeometry(0.014, 0.014, 1, 6);
+  ropeG.translate(0, 0.5, 0); ropeG.rotateX(Math.PI / 2);
+  const segs = [];
+  for (let k = 0; k < N; k++) { const a = poles[k], b = poles[(k + 1) % N]; if (a && b) segs.push([a, b]); }
+  const mRope = new THREE.InstancedMesh(ropeG, ropeMat, Math.max(1, segs.length * 2));
+  let ri = 0;
+  for (const [a, b] of segs) {
+    const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, sag = y0 + 0.78;
+    for (const [p, q] of [[[a[0], y0 + 0.88, a[1]], [mx, sag, mz]], [[mx, sag, mz], [b[0], y0 + 0.88, b[1]]]]) {
+      const dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], L = Math.hypot(dx, dy, dz);
+      o.position.set(p[0], p[1], p[2]); o.scale.set(1, 1, L);
+      o.lookAt(q[0], q[1], q[2]); o.updateMatrix(); mRope.setMatrixAt(ri++, o.matrix);
+      o.scale.set(1, 1, 1); o.rotation.set(0, 0, 0);
+    }
+  }
+  mRope.count = ri;
+  grp.add(mRope);
+  // 床の光る輪
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.55, depthWrite: false });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(HBOX.r - 0.18, HBOX.r + 0.18, 96), ringMat);
+  ring.rotation.x = -Math.PI / 2; ring.position.set(HBOX.cx, y0 + 0.025, HBOX.cz); ring.renderOrder = 2;
+  grp.add(ring);
+  // 看板（噴水の上に浮かぶ）
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 160;
+  const g = cv.getContext('2d');
+  g.fillStyle = 'rgba(16,16,20,0.88)'; g.fillRect(0, 0, 512, 160);
+  g.strokeStyle = '#ff3030'; g.lineWidth = 10; g.strokeRect(5, 5, 502, 150);
+  g.fillStyle = '#ff3b3b'; g.font = `900 58px ${JP_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('HUNTER BOX', 256, 62);
+  g.fillStyle = '#ffffff'; g.font = `800 30px ${JP_FONT}`; g.fillText('ハンター待機中・立入禁止', 256, 120);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false }));
+  spr.scale.set(5.2, 1.625, 1); spr.position.set(HBOX.cx, y0 + 4.6, HBOX.cz);
+  grp.add(spr);
+  G.hboxSign = spr;
+  grp.visible = false;
+  scene.add(grp);
+  G.hboxMesh = grp;
+  return grp;
+}
+function setHbox(on) {
+  G.hbox = on;
+  const m = buildHboxMesh();
+  m.visible = on;
+}
+// 放出（wave=1：最初 / wave=2：追加）
+function releaseHunters(wave) {
+  let n = 0;
+  for (const o of G.oni) {
+    if (!o.held || o.wave !== wave) continue;
+    o.held = false; n++;
+    oniSetState(o, 'patrol'); o.path = null; o.wait = Math.random() * 0.6; o.tgt = null; o.claim = null;
+  }
+  if (!G.oni.some((o) => o.held)) setHbox(false);
+  sfxSiren();
+  if (wave === 1) {
+    broadcast(G.wave2Left > 0 ? `ハンター${n}体を放出しました！ のこり${G.wave2Left}体はあとで放出されます` : `ハンター${n}体を放出しました！`, 4.5);
+    toast('ハンター放出！ にげろ！', 2.4);
+  } else {
+    G.wave2Left = 0;
+    broadcast(`追加のハンター${n}体を放出しました！`, 4.5);
+    toast('追加のハンターが放出された！', 2.4);
+  }
+}
+// 館内放送の表示
+function broadcast(msg, sec) {
+  const el = $('broadcast');
+  if (!el) return;
+  $('bc-text').textContent = msg;
+  el.classList.remove('hidden');
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+  G.bcT = sec || 4;
+  sfxAnnounce();
+}
+function updateBroadcast(dt) {
+  if (!(G.bcT > 0)) return;
+  G.bcT -= dt;
+  if (G.bcT <= 0) $('broadcast').classList.remove('show');
+}
+// 画面の演出をもどす（チカチカ・確保・白黒）
+function resetScreenFx() {
+  $('flicker').style.opacity = '0';
+  $('blackout').classList.remove('on');
+  $('caught-fx').classList.add('hidden'); $('caught-fx').classList.remove('go');
+  canvas.style.filter = '';
+  G.shake = 0; G.nearK = 0;
+}
+function hideBroadcast() {
+  G.bcT = 0;
+  const el = $('broadcast');
+  if (el) { el.classList.remove('show'); el.classList.add('hidden'); }
+}
+// 放出の流れ（カウントダウン中の放送・第2波）
+function updateRelease(dt) {
+  if (G.phase === 'count') {
+    const before = G.count + dt;
+    if (before > 10 && G.count <= 10 && G.countTotal > 12) broadcast('まもなく、ハンターが放出されます', 3.5);
+    return;
+  }
+  if (G.phase !== 'run' || !(G.wave2Left > 0)) return;
+  const el = G.timeTotal - G.timeLeft;      // 放出からの経過秒
+  const left = G.wave2At - el;
+  if (left <= 10 && !G.wave2Warned) { G.wave2Warned = true; broadcast(`10秒後、追加のハンター${G.wave2Left}体を放出します`, 4); }
+  if (left <= 3 && left > 0 && Math.ceil(left) !== G.wave2Beep) { G.wave2Beep = Math.ceil(left); sfxBeep(false); }
+  if (left <= 0) releaseHunters(2);
+}
+// ミニマップ・全体マップに柵の場所を描く
+function drawHboxOnMap(g, P, size) {
+  if (!G.hbox) return;
+  const [px, pz] = P(HBOX.cx, HBOX.cz);
+  const r = size;
+  g.save();
+  g.fillStyle = 'rgba(220,30,30,0.35)'; g.strokeStyle = '#ff3030'; g.lineWidth = 2;
+  g.beginPath(); g.arc(px, pz, r, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = '#fff'; g.font = `900 ${Math.max(9, Math.min(13, r * 0.7))}px ${JP_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('HUNTER', px, pz);
+  g.restore();
+}
+// 鬼ごっこのスタート地点（ハンターボックスから遠い所。階はランダム）
+function tagStartSpot() {
+  for (let t = 0; t < 400; t++) {
+    const f = Math.floor(Math.random() * 3);
+    const s = randomPublicSpot(f);
+    if (!spotOk(f, s[0], s[1])) continue;
+    const z = cellZone(f, s[0], s[1]);
+    if (z === Z_PLAZA || z === Z_ENT) continue;
+    const d = Math.hypot(s[0] - HBOX.cx, s[1] - HBOX.cz);
+    if (d < (f === HBOX.f ? (t < 300 ? 90 : 60) : (t < 300 ? 70 : 45))) continue;
+    if (blockedAt(f, s[0], s[1], CONFIG.playerRadius)) continue;
+    return { f, x: s[0], z: s[1] };
+  }
+  return { f: 0, x: 60, z: 26 };
+}
+
+// ---------------------------------------------------------
+// ランダムイベント（2分前後ごと）と、終盤の追い込み（のこり2分）
+//   blackout：停電（暗くなる。鬼もプレイヤーも見える距離が短くなる）
+//   alarm   ：火災報知器（近くのハンター2体に、だいたいの居場所がバレる）
+//   speed   ：ハンターの動きが速くなる
+//   lost    ：迷子のお知らせ（何も起きない。油断させる）
+// ---------------------------------------------------------
+const oniSpd = () => rules.oniSpeed * (G.spdK || 1);
+const oniVis = () => rules.oniVision * (G.visK || 1);
+const EVENT_KINDS = ['blackout', 'alarm', 'speed', 'lost'];
+function eventsReset() {
+  G.spdK = 1; G.visK = 1; G.event = null; G.eventEnd = 0; G.lastEvent = '';
+  G.eventNext = 95 + Math.random() * 30;   // 放出からの秒数
+  G.late = false;
+  const bo = $('blackout'); if (bo) bo.classList.remove('on');
+}
+function eventApplyK() {
+  // 速さと視界の倍率（イベントと終盤の追い込みをかけあわせる）
+  let s = 1, v = 1;
+  if (G.event === 'speed') s *= 1.18;
+  if (G.event === 'blackout') v *= 0.5;
+  if (G.late) { s *= 1.1; v *= 1.15; }
+  G.spdK = s; G.visK = v;
+}
+function startEvent(kind) {
+  G.event = kind; G.lastEvent = kind;
+  const el = G.timeTotal - G.timeLeft;
+  if (kind === 'blackout') {
+    G.eventEnd = el + 18;
+    $('blackout').classList.add('on');
+    broadcast('停電が発生しました。復旧まで、しばらくお待ちください', 4.5);
+    sfxPowerDown();
+  } else if (kind === 'alarm') {
+    G.eventEnd = el + 6;
+    broadcast('火災報知器が作動しました！ ハンターに居場所が伝わった！', 4.5);
+    // 近いハンター2体が、だいたいの場所（数m ずれる）へ向かう
+    const p = playerNavPos();
+    const list = G.oni.filter((o) => o.alive && !o.held && !o.cab && o.state !== 'chase')
+      .map((o) => ({ o, d: Math.hypot(o.x - p.x, o.z - p.z) + Math.abs(o.f - p.f) * 40 })).sort((a, b) => a.d - b.d).slice(0, 2);
+    for (const { o } of list) {
+      let tx = p.x + (Math.random() - 0.5) * 10, tz = p.z + (Math.random() - 0.5) * 10;
+      if (!spotOk(p.f, tx, tz)) { tx = p.x; tz = p.z; }
+      oniSetState(o, 'assist'); o.goal = { f: p.f, x: tx, z: tz }; o.path = null;
+      requestPath(o, p.f, tx, tz, 2);
+    }
+    G.alarmT = 0;
+  } else if (kind === 'speed') {
+    G.eventEnd = el + 25;
+    broadcast('ハンターの動きが速くなった！（25秒間）', 4.5);
+    sfxSiren();
+  } else {
+    G.eventEnd = el + 1;
+    broadcast('迷子のお知らせです。赤いぼうしの男の子をお見かけの方は、サービスカウンターまで', 5);
+  }
+  eventApplyK();
+}
+function endEvent() {
+  const k = G.event;
+  G.event = null;
+  if (k === 'blackout') { $('blackout').classList.remove('on'); broadcast('停電が復旧しました', 3); }
+  else if (k === 'speed') toast('ハンターの速さがもとにもどった', 2);
+  eventApplyK();
+}
+function updateEvents(dt) {
+  if (G.phase !== 'run') return;
+  const el = G.timeTotal - G.timeLeft;
+  // 火災報知器の音
+  if (G.event === 'alarm') { G.alarmT -= dt; if (G.alarmT <= 0) { G.alarmT = 0.9; sfxAlarm(0.8); } }
+  if (G.event && el >= G.eventEnd) endEvent();
+  // 次のイベント（のこり2分を切ったら起こさない）
+  // 追加ハンターの放出と重ならないようにずらす
+  if (!G.event && G.wave2Left > 0 && Math.abs(G.wave2At - el) < 15 && el >= G.eventNext - 1) G.eventNext = G.wave2At + 20;
+  if (!G.event && el >= G.eventNext && G.timeLeft > 130) {
+    const pool = EVENT_KINDS.filter((k) => k !== G.lastEvent);
+    startEvent(pool[Math.floor(Math.random() * pool.length)]);
+    G.eventNext = el + 100 + Math.random() * 50;
+  }
+  // 終盤の追い込み：のこり2分でハンターが速くなり、もう1体ふえる
+  if (!G.late && G.timeLeft <= 120 && G.timeTotal > 150) {
+    G.late = true;
+    if (G.event) endEvent();
+    eventApplyK();
+    const added = addLateHunter();
+    broadcast(added ? 'のこり2分！ ハンターが1体追加され、動きも速くなった！' : 'のこり2分！ ハンターの動きが速くなった！', 5);
+    sfxSiren();
+  }
+}
+// 終盤に追加するハンター（ハンターボックスから出てくる）
+function addLateHunter() {
+  if (G.oni.length >= ONI_MAX || G.agents.length >= AGENT_MAX) return false;
+  const sp = hboxSpots(1)[0];
+  if (!sp) return false;
+  const a = makeAgent('oni', HBOX.f, sp[0], sp[1], G.oni.length);
+  a.state = 'patrol'; a.sus = 0; a.target = null; a.claim = null; a.held = false; a.wave = 3;
+  a.yaw = Math.atan2(-(sp[0] - HBOX.cx), -(sp[1] - HBOX.cz));
+  G.agents.push(a); G.oni.push(a);
+  paintAgents();
+  return true;
+}
+function sfxPowerDown() {
+  if (!auOk()) return;
+  const ctx = AU.ctx, t = ctx.currentTime;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(30, t + 1.2);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t + 1.35);
+}
+
+// ---------------------------------------------------------
+// コイン（スコア）とおとり（拾って投げると、鳴っている間ハンターが寄ってくる）
+// ---------------------------------------------------------
+const COIN_N = 45, LURE_N = 8, LURE_MAX = 2, LURE_SEC = 9;
+function pickSpot() {
+  for (let t = 0; t < 60; t++) {
+    const f = Math.floor(Math.random() * 3);
+    const shop = Math.random() < 0.3 && crowd.shopSpots[f].length;
+    const l = shop ? crowd.shopSpots[f] : crowd.spots[f];
+    const s = l[Math.floor(Math.random() * l.length)];
+    if (!spotOk(f, s[0], s[1])) continue;
+    if (f === HBOX.f && Math.hypot(s[0] - HBOX.cx, s[1] - HBOX.cz) < HBOX.r + 2) continue;
+    return { f, x: s[0], z: s[1] };
+  }
+  return null;
+}
+function buildPickupMeshes() {
+  if (G.pickMesh) return;
+  const coinG = new THREE.CylinderGeometry(0.17, 0.17, 0.045, 18); coinG.rotateX(Math.PI / 2);
+  const coinM = new THREE.MeshStandardMaterial({ color: 0xffc928, emissive: 0x6a4a00, roughness: 0.3, metalness: 0.85 });
+  const lureG = new THREE.BoxGeometry(0.26, 0.2, 0.14);
+  const lureM = new THREE.MeshStandardMaterial({ color: 0xe8352b, emissive: 0x3a0806, roughness: 0.45, metalness: 0.2 });
+  const coin = new THREE.InstancedMesh(coinG, coinM, COIN_N), lure = new THREE.InstancedMesh(lureG, lureM, LURE_N + 6);
+  for (const m of [coin, lure]) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
+  G.pickMesh = { coin, lure };
+}
+function pickupsSetup(on) {
+  buildPickupMeshes();
+  G.pick = []; G.lures = []; G.coins = 0; G.lureHave = 0;
+  if (on) {
+    for (let i = 0; i < COIN_N; i++) { const p = pickSpot(); if (p) G.pick.push({ kind: 'coin', ...p, alive: true, t: 0, ph: Math.random() * 6 }); }
+    for (let i = 0; i < LURE_N; i++) { const p = pickSpot(); if (p) G.pick.push({ kind: 'lure', ...p, alive: true, t: 0, ph: Math.random() * 6 }); }
+  }
+  updateItemHud();
+  drawPickups();
+}
+function updateItemHud() {
+  $('coin-n').textContent = G.coins || 0;
+  $('lure-n').textContent = G.lureHave || 0;
+  $('btn-lure').classList.toggle('hidden', !(G.lureHave > 0) || G.mode !== 'tag');
+  $('btn-lure').classList.toggle('touch', isTouch);
+}
+// おとりを投げる（向いている方へ最大9m。壁があればその手前に落ちる）
+function throwLure() {
+  if (G.mode !== 'tag' || !(G.lureHave > 0) || state !== 'play' || player.ride || player.cab) return;
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  let x = player.x, z = player.z;
+  for (let t = 0.5; t <= 9; t += 0.25) {
+    const nx = player.x + fx * t, nz = player.z + fz * t;
+    if (cellCode(player.f, nx, nz) !== C_WALK) break;
+    x = nx; z = nz;
+  }
+  G.lureHave--;
+  G.lures.push({ f: player.f, x, z, t: LURE_SEC, ringT: 0 });
+  updateItemHud();
+  toast('おとりを投げた！', 1.4);
+  sfxClick();
+}
+function updatePickups(dt) {
+  if (G.mode !== 'tag' || !G.pick) return;
+  const pf = player.ride ? -1 : player.f;
+  for (const p of G.pick) {
+    if (!p.alive) {
+      p.t -= dt;
+      if (p.t <= 0) { const s = pickSpot(); if (s) { p.f = s.f; p.x = s.x; p.z = s.z; p.alive = true; } else p.t = 10; }
+      continue;
+    }
+    if (p.f !== pf || Math.abs(p.x - player.x) > 1 || Math.abs(p.z - player.z) > 1) continue;
+    if (Math.hypot(p.x - player.x, p.z - player.z) > 0.85) continue;
+    if (p.kind === 'coin') {
+      p.alive = false; p.t = 45; G.coins++; sfxCoin();
+    } else {
+      if (G.lureHave >= LURE_MAX) continue;
+      p.alive = false; p.t = 60; G.lureHave++; sfxCoin(true);
+      toast(isTouch ? 'おとりを拾った！ 「おとり」ボタンで投げる' : 'おとりを拾った！ Qキーで投げる', 2.2);
+    }
+    updateItemHud();
+  }
+  // 鳴っているおとり
+  for (let i = G.lures.length - 1; i >= 0; i--) {
+    const L = G.lures[i];
+    L.t -= dt; L.ringT -= dt;
+    if (L.ringT <= 0) {
+      L.ringT = 0.5;
+      const d = Math.hypot(L.x - player.x, L.z - player.z) + (L.f !== player.f ? 30 : 0);
+      if (d < 45) sfxLureRing(1 - d / 45);
+    }
+    if (L.t <= 0) G.lures.splice(i, 1);
+  }
+  drawPickups();
+}
+function drawPickups() {
+  const M = G.pickMesh;
+  if (!M) return;
+  let nc = 0, nl = 0;
+  const t = G.t || 0;
+  if (G.mode === 'tag' && G.pick) {
+    for (const p of G.pick) {
+      if (!p.alive) continue;
+      const y = LEVEL[p.f] + 0.55 + Math.sin(t * 2 + p.ph) * 0.06;
+      _ao.position.set(p.x, y, p.z); _ao.rotation.set(0, t * 2.2 + p.ph, 0); _ao.scale.setScalar(1); _ao.updateMatrix();
+      if (p.kind === 'coin') { if (nc < COIN_N) M.coin.setMatrixAt(nc++, _ao.matrix); }
+      else if (nl < M.lure.instanceMatrix.count) M.lure.setMatrixAt(nl++, _ao.matrix);
+    }
+    for (const L of G.lures) {
+      // 鳴っているおとりは、床の上でぶるぶるふるえる
+      _ao.position.set(L.x + (Math.random() - 0.5) * 0.03, LEVEL[L.f] + 0.1, L.z + (Math.random() - 0.5) * 0.03); _ao.rotation.set(0, Math.random() * 0.3, (Math.random() - 0.5) * 0.2); _ao.scale.setScalar(1); _ao.updateMatrix();
+      if (nl < M.lure.instanceMatrix.count) M.lure.setMatrixAt(nl++, _ao.matrix);
+    }
+  }
+  M.coin.count = nc; M.lure.count = nl;
+  M.coin.instanceMatrix.needsUpdate = true; M.lure.instanceMatrix.needsUpdate = true;
+}
+function sfxCoin(item) {
+  if (!auOk()) return;
+  const t = AU.ctx.currentTime;
+  if (item) { tone(660, t, 0.12, 'square', 0.05); tone(990, t + 0.09, 0.2, 'square', 0.05); return; }
+  tone(1318, t, 0.08, 'square', 0.045); tone(1976, t + 0.07, 0.28, 'square', 0.045);
+}
+function sfxLureRing(vol) {
+  if (!auOk() || vol <= 0) return;
+  const t = AU.ctx.currentTime, v = 0.015 + vol * 0.06;
+  for (let k = 0; k < 4; k++) tone(2093, t + k * 0.06, 0.04, 'square', v, 0.002);
+}
+
+// ---------------------------------------------------------
+// 牢屋（2Fイーストコート）。捕まると牢屋に入る。なかまが牢屋にさわると全員が出られる
+//   プレイヤーが牢屋にいる時：90秒だれも助けに来ない／逃げている人が0人になる → ゲームオーバー
+// ---------------------------------------------------------
+const JAIL = { f: 1, cx: 390, cz: 63, r: 3.2, wait: 90 };
+function jailCount() { let n = 0; for (const r of G.runners) if (r.jailed) n++; return n + (G.inJail ? 1 : 0); }
+function freeRunners() { let n = 0; for (const r of G.runners) if (r.alive) n++; return n; }
+function buildJailMesh() {
+  if (G.jailMesh) return G.jailMesh;
+  const grp = new THREE.Group(), y0 = LEVEL[JAIL.f];
+  const barMat = new THREE.MeshStandardMaterial({ color: 0x3c4048, roughness: 0.45, metalness: 0.8 });
+  const N = 40, bars = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, 2.6, 8), barMat, N);
+  const o = new THREE.Object3D();
+  for (let k = 0; k < N; k++) {
+    const a = (k / N) * Math.PI * 2;
+    o.position.set(JAIL.cx + Math.cos(a) * JAIL.r, y0 + 1.3, JAIL.cz + Math.sin(a) * JAIL.r); o.updateMatrix(); bars.setMatrixAt(k, o.matrix);
+  }
+  grp.add(bars);
+  for (const h of [0.08, 1.2, 2.58]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(JAIL.r, 0.05, 6, 64), barMat);
+    ring.rotation.x = Math.PI / 2; ring.position.set(JAIL.cx, y0 + h, JAIL.cz); grp.add(ring);
+  }
+  // 床：さわると開く場所（緑に光る輪）
+  const glow = new THREE.Mesh(new THREE.RingGeometry(JAIL.r + 0.15, JAIL.r + 0.6, 64), new THREE.MeshBasicMaterial({ color: 0x35e07a, transparent: true, opacity: 0.45, depthWrite: false }));
+  glow.rotation.x = -Math.PI / 2; glow.position.set(JAIL.cx, y0 + 0.025, JAIL.cz); glow.renderOrder = 2; grp.add(glow);
+  G.jailGlow = glow;
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 160;
+  const g = cv.getContext('2d');
+  g.fillStyle = 'rgba(16,20,18,0.9)'; g.fillRect(0, 0, 512, 160);
+  g.strokeStyle = '#35e07a'; g.lineWidth = 10; g.strokeRect(5, 5, 502, 150);
+  g.fillStyle = '#ffffff'; g.font = `900 64px ${JP_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('牢屋  JAIL', 256, 62);
+  g.fillStyle = '#9ff5bf'; g.font = `800 28px ${JP_FONT}`; g.fillText('さわると、なかまを助けられる', 256, 122);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false }));
+  spr.scale.set(4.2, 1.31, 1); spr.position.set(JAIL.cx, y0 + 3.4, JAIL.cz); grp.add(spr);
+  grp.visible = false;
+  scene.add(grp);
+  G.jailMesh = grp;
+  return grp;
+}
+function jailSpot(i) {
+  const a = i * 2.39996, rr = 0.6 + (i % 4) * 0.55;
+  return [JAIL.cx + Math.cos(a) * rr, JAIL.cz + Math.sin(a) * rr];
+}
+// 逃げCPUを牢屋へ
+function runnerToJail(r) {
+  r.alive = false; r.jailed = true; r.path = null; r.ride = null;
+  if (r.pathReq) r.pathReq.cancel = true;
+  const [x, z] = jailSpot(G.runners.indexOf(r));
+  r.f = JAIL.f; r.x = x; r.z = z; r.y = LEVEL[JAIL.f]; r.vx = 0; r.vz = 0; r.amp = 0;
+  r.yaw = Math.atan2(-(x - JAIL.cx), -(z - JAIL.cz)) + Math.PI;
+}
+// プレイヤーを牢屋へ
+function playerToJail() {
+  G.inJail = true; G.jailT = JAIL.wait; G.jailedTimes = (G.jailedTimes || 0) + 1;
+  G.caughtBy = null;
+  player.f = JAIL.f; player.ride = null; player.cab = null; player.vx = 0; player.vz = 0;
+  player.x = JAIL.cx; player.z = JAIL.cz + 0.8; player.y = LEVEL[JAIL.f]; player.pitch = -0.05;
+  setCrouch(false);
+  resetScreenFx();
+  state = 'play';
+  lastResume = performance.now();
+  updateInteriors(0, true);
+  broadcast(`牢屋に入れられた！ ${JAIL.wait}秒以内に、なかまが助けに来るのを待とう`, 5);
+  $('jail-info').classList.remove('hidden');
+}
+// 牢屋を開ける（だれかが外からさわった）
+function openJail(by) {
+  let n = 0;
+  for (const r of G.runners) {
+    if (!r.jailed) continue;
+    r.jailed = false; r.alive = true; n++;
+    // 牢屋の外の通れる所へ出す
+    const a = Math.random() * Math.PI * 2;
+    let x = JAIL.cx + Math.cos(a) * (JAIL.r + 1.4), z = JAIL.cz + Math.sin(a) * (JAIL.r + 1.4);
+    if (!spotOk(JAIL.f, x, z)) { x = JAIL.cx; z = JAIL.cz + JAIL.r + 1.4; }
+    r.x = x; r.z = z; r.safeT = 5; r.state = 'wander'; r.stateT = 0; r.path = null; r.lastX = x; r.lastZ = z; r.stuckT = 0;
+  }
+  if (G.inJail) {
+    G.inJail = false; G.safeT = 5; n++;
+    const a = Math.atan2(player.z - JAIL.cz, player.x - JAIL.cx);
+    const [x, z] = findFree(JAIL.f, JAIL.cx + Math.cos(a) * (JAIL.r + 1.2), JAIL.cz + Math.sin(a) * (JAIL.r + 1.2));
+    player.x = x; player.z = z;
+    $('jail-info').classList.add('hidden');
+  }
+  if (n > 0) {
+    G.rescues = (G.rescues || 0) + (by === player ? n : 0);
+    broadcast(by === player ? `牢屋を開けた！ ${n}人を助けた！` : `なかまが牢屋を開けた！ ${n}人が逃げ出した！`, 4);
+    sfxWin();
+  }
+}
+function jailBlocks(f, x, z, r) {
+  // 牢屋の中にいる間は、外に出られない
+  return G.inJail && (f !== JAIL.f || Math.hypot(x - JAIL.cx, z - JAIL.cz) > JAIL.r - 0.35 - r);
+}
+function updateJail(dt) {
+  if (G.mode !== 'tag') return;
+  const occupied = jailCount() > 0;
+  if (G.jailGlow) G.jailGlow.material.opacity = occupied ? 0.35 + Math.sin(G.t * 5) * 0.2 : 0.18;
+  if (G.safeT > 0) G.safeT -= dt;
+  for (const r of G.runners) if (r.safeT > 0) r.safeT -= dt;
+  if (G.phase !== 'run') return;
+  // 外からさわると開く（プレイヤー）
+  if (!G.inJail && occupied && player.f === JAIL.f && !player.ride && Math.hypot(player.x - JAIL.cx, player.z - JAIL.cz) < JAIL.r + 0.75) openJail(player);
+  // 外からさわると開く（逃げCPU）
+  if (occupied) for (const r of G.runners) {
+    if (!r.alive || r.f !== JAIL.f || r.ride) continue;
+    if (Math.hypot(r.x - JAIL.cx, r.z - JAIL.cz) < JAIL.r + 0.75) { openJail(r); break; }
+  }
+  // プレイヤーが牢屋にいる時は、近くの逃げCPU（2人まで）が助けに向かう
+  if (G.inJail) {
+    G.rescueT = (G.rescueT || 0) - dt;
+    if (G.rescueT <= 0) {
+      G.rescueT = 3;
+      let going = 0; for (const r of G.runners) if (r.alive && r.state === 'rescue') going++;
+      if (going < 2) {
+        let best = null, bd = 1e9;
+        for (const r of G.runners) {
+          if (!r.alive || r.ride || r.state === 'rescue' || r.state === 'flee') continue;
+          const d = Math.hypot(r.x - JAIL.cx, r.z - JAIL.cz) + Math.abs(r.f - JAIL.f) * 30;
+          if (d < bd) { bd = d; best = r; }
+        }
+        if (best) { best.path = null; if (best.pathReq) best.pathReq.cancel = true; best.pathReq = null; runnerTryRescue(best, true); }
+      }
+    }
+  }
+  // 牢屋のプレイヤー
+  if (G.inJail) {
+    G.jailT -= dt;
+    $('jail-t').textContent = Math.max(0, Math.ceil(G.jailT));
+    if (G.jailT <= 0) { G.jailLose = '助けが来なかった…'; gameEnd(false); return; }
+    if (freeRunners() === 0) { G.jailLose = '助けに来られるなかまがいなくなった…'; gameEnd(false); }
+  }
+}
+// 逃げCPU：牢屋にだれかいたら、助けに行くことがある
+function runnerTryRescue(a, force) {
+  if (jailCount() === 0) return false;
+  if (!force) {
+    let going = 0; for (const r of G.runners) if (r.alive && r.state === 'rescue') going++;
+    if (going >= (G.inJail ? 3 : 2)) return false;
+    const near = a.f === JAIL.f ? Math.hypot(a.x - JAIL.cx, a.z - JAIL.cz) : 999;
+    const p = (G.inJail ? 0.3 : 0.12) + (near < 60 ? 0.2 : 0);
+    if (Math.random() > p) return false;
+  }
+  a.state = 'rescue'; a.stateT = 0; a.path = null;
+  const ang = Math.atan2(a.z - JAIL.cz, a.x - JAIL.cx);
+  let tx = JAIL.cx + Math.cos(ang) * (JAIL.r + 0.5), tz = JAIL.cz + Math.sin(ang) * (JAIL.r + 0.5);
+  if (!spotOk(JAIL.f, tx, tz)) { tx = JAIL.cx; tz = JAIL.cz + JAIL.r + 0.5; }
+  a.goal = { f: JAIL.f, x: tx, z: tz };
+  requestPath(a, JAIL.f, tx, tz, 1);
+  return true;
+}
+function drawJailMap(g, P, size) {
+  if (G.mode !== 'tag') return;
+  const [px, pz] = P(JAIL.cx, JAIL.cz);
+  g.save();
+  g.fillStyle = 'rgba(40,200,110,0.35)'; g.strokeStyle = '#2fd06e'; g.lineWidth = 2;
+  g.beginPath(); g.arc(px, pz, size, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = '#fff'; g.font = `900 ${Math.max(9, Math.min(13, size * 0.8))}px ${JP_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const n = jailCount();
+  g.fillText(n ? `牢屋${n}` : '牢屋', px, pz);
+  g.restore();
 }
 
 // ---------------------------------------------------------
@@ -5829,8 +6599,18 @@ function gameSetup(mode) {
   G.staminaMax = rules.stamina; G.stamina = G.staminaMax; G.tired = false;
   G.timeTotal = Math.round(rules.timeMin * 60); G.timeLeft = G.timeTotal;
   for (const R of regionsList) R.last = -1e9;
-  if (mode !== 'tag') { G.phase = 'none'; hideAgents(); return; }
-  G.phase = 'count'; G.count = 10;
+  G.bcT = 0; G.wave2Left = 0; G.wave2At = 0; G.wave2Warned = false; G.wave2Beep = 0;
+  G.cabT = 0; G.cabWarned = false; G.alarmT = 0;
+  G.escLog = []; G.escLoop = null; G.ambushNoted = false;
+  eventsReset();
+  pickupsSetup(mode === 'tag');
+  G.inJail = false; G.jailT = 0; G.safeT = 0; G.jailedTimes = 0; G.rescues = 0; G.jailLose = '';
+  buildJailMesh().visible = mode === 'tag';
+  $('jail-info').classList.add('hidden');
+  for (const ev of evs) { ev.riders.length = 0; ev.claim = null; ev.service = 0; ev.hold = 0; }
+  if (mode !== 'tag') { G.phase = 'none'; hideAgents(); setHbox(false); return; }
+  // 放出までの待ち時間（ルール設定）
+  G.phase = 'count'; G.count = Math.round(rules.releaseSec); G.countTotal = G.count;
   // 逃げCPU：各階にばらけて、プレイヤーから少し離れた所
   const nR = Math.round(rules.runnerCount), nO = Math.round(rules.oniCount);
   for (let i = 0; i < nR; i++) {
@@ -5840,6 +6620,7 @@ function gameSetup(mode) {
       const s = randomPublicSpot(f);
       if (!spotOk(f, s[0], s[1])) continue;
       if (f === player.f && Math.hypot(s[0] - player.x, s[1] - player.z) < 14) continue;
+      if (f === HBOX.f && Math.hypot(s[0] - HBOX.cx, s[1] - HBOX.cz) < HBOX.r + 4) continue;   // ハンターボックスの近くには置かない
       p = s; break;
     }
     if (!p) continue;
@@ -5855,26 +6636,23 @@ function gameSetup(mode) {
     a.state = 'wander';
     G.agents.push(a); G.runners.push(a);
   }
-  // 鬼：プレイヤーから遠く、鬼どうしも離す。同じ階には最大2体まで
-  const perFloor = [0, 0, 0];
-  for (let i = 0; i < nO; i++) {
-    let p = null, pf = 0;
-    for (let t = 0; t < 300 && !p; t++) {
-      const f = Math.floor(Math.random() * 3);
-      if (f === player.f && perFloor[f] >= Math.max(2, Math.ceil(nO / 3)) && t < 250) continue;
-      const s = randomPublicSpot(f);
-      if (!spotOk(f, s[0], s[1])) continue;
-      const minD = t < 150 ? 95 : t < 250 ? 60 : 35;
-      if (f === player.f && Math.hypot(s[0] - player.x, s[1] - player.z) < minD) continue;
-      if (G.oni.some((o) => o.f === f && Math.hypot(o.x - s[0], o.z - s[1]) < (t < 200 ? 45 : 15))) continue;
-      p = s; pf = f;
-    }
-    if (!p) continue;
-    perFloor[pf]++;
-    const a = makeAgent('oni', pf, p[0], p[1], i);
+  // 鬼（ハンター）：1Fセンターコートのハンターボックスに並んで待機する
+  //   最初に放出されるのは約6割。のこりは「追加ハンター」として、あとで放出する
+  const w2 = rules.wave2Min * 60;
+  const useW2 = nO >= 2 && w2 > 0 && w2 < G.timeTotal - 15;
+  const n1 = useW2 ? Math.max(1, Math.round(nO * 0.6)) : nO;
+  G.wave2Left = nO - n1; G.wave2At = useW2 ? w2 : 0;
+  const spots = hboxSpots(nO);
+  for (let i = 0; i < nO && i < spots.length; i++) {
+    const [x, z] = spots[i];
+    const a = makeAgent('oni', HBOX.f, x, z, i);
     a.state = 'patrol'; a.sus = 0; a.target = null; a.claim = null;
+    a.held = true; a.wave = i < n1 ? 1 : 2;
+    a.yaw = Math.atan2(-(x - HBOX.cx), -(z - HBOX.cz));   // 外を向いて立つ
+    a.holdYaw = a.yaw;
     G.agents.push(a); G.oni.push(a);
   }
+  setHbox(G.oni.length > 0);
   buildAgentMeshes();
   paintAgents();
   drawAgents();
@@ -5901,10 +6679,11 @@ function agentMoveDir(a, dx, dz, speed, dt) {
   const sx = mx / n, sz = mz / n, ox = a.x, oz = a.z;
   for (let i = 0; i < n; i++) {
     const nx = a.x + sx, nz = a.z + sz;
-    if (!agentBlocked(a.f, nx, nz, AGENT_R)) { a.x = nx; a.z = nz; continue; }
+    const hb = a.kind === 'run' && G.hbox;   // 待機中のハンターボックスには入らない
+    if (!agentBlocked(a.f, nx, nz, AGENT_R) && !(hb && hboxHit(a.f, nx, nz, AGENT_R))) { a.x = nx; a.z = nz; continue; }
     let ok = false;
-    if (!agentBlocked(a.f, nx, a.z, AGENT_R)) { a.x = nx; ok = true; }
-    else if (!agentBlocked(a.f, a.x, nz, AGENT_R)) { a.z = nz; ok = true; }
+    if (!agentBlocked(a.f, nx, a.z, AGENT_R) && !(hb && hboxHit(a.f, nx, a.z, AGENT_R))) { a.x = nx; ok = true; }
+    else if (!agentBlocked(a.f, a.x, nz, AGENT_R) && !(hb && hboxHit(a.f, a.x, nz, AGENT_R))) { a.z = nz; ok = true; }
     if (!ok) { a.vx *= 0.4; a.vz *= 0.4; break; }
   }
   return Math.hypot(a.x - ox, a.z - oz);
@@ -5946,10 +6725,13 @@ function agentBoard(a, P) {
 }
 function agentRide(a, dt) {
   const r = a.ride, P = r.P, s = P.site;
-  const walk = a.kind === 'oni' ? (a.state === 'chase' ? 3.2 : 1.2) : (a.state === 'flee' ? 3.0 : 0.8);
-  const v = CONFIG.escalatorBelt + walk;
+  // 鬼は追いかけている時、エスカレーターの上でも走る（ベルトの速さに足す）
+  const chasing = a.kind === 'oni' && (a.state === 'chase' || a.state === 'assist' || a.state === 'ambush');
+  const walk = a.kind === 'oni' ? (chasing ? oniSpd() * 0.85 : (P.rev ? 2.4 : 1.2)) : (a.state === 'flee' ? 3.0 : 0.8);
+  // 逆走はベルトにさからうので遅くなる
+  const v = P.rev ? Math.max(0.8, walk - CONFIG.escalatorBelt) : CONFIG.escalatorBelt + walk;
   r.p += (P.up ? 1 : -1) * v * dt;
-  const q = P.up ? -LANE_C : LANE_C;
+  const q = P.lane !== undefined ? P.lane : (P.up ? -LANE_C : LANE_C);
   const rise = LEVEL[P.from + 1] - LEVEL[P.from];
   if ((P.up && r.p >= ESC_LEN) || (!P.up && r.p <= 0)) {
     a.ride = null; a.f = P.fb; a.y = LEVEL[a.f];
@@ -5987,10 +6769,10 @@ function separateAgents() {
   const L = G.agents;
   for (let i = 0; i < L.length; i++) {
     const a = L[i];
-    if (!a.alive || a.ride) continue;
+    if (!a.alive || a.ride || a.cab) continue;
     for (let j = i + 1; j < L.length; j++) {
       const b = L[j];
-      if (!b.alive || b.ride || b.f !== a.f) continue;
+      if (!b.alive || b.ride || b.cab || b.f !== a.f) continue;
       const dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz;
       if (d2 > 0.42 || d2 < 1e-6) continue;
       if (a.kind !== b.kind) continue;  // 鬼と逃げCPUは捕まえる判定にまかせる
@@ -6014,7 +6796,9 @@ function separateAgents() {
 function playerNavPos() {
   // 道順の目的地として使う場所（エスカレーターなら降り口）
   if (player.ride) {
-    const r = player.ride, s = r.site, up = r.q < 0;
+    const r = player.ride, s = r.site;
+    // 進んでいる向き（逆走もある）
+    const up = (player.vx * s.ux + player.vz * s.uz) * 0.85 + (r.q < 0 ? CONFIG.escalatorBelt : -CONFIG.escalatorBelt) > 0;
     const [x, z] = escPt(s, up ? ESC_LEN + 0.8 : -0.8, r.q);
     return { f: up ? r.from + 1 : r.from, x, z };
   }
@@ -6023,12 +6807,13 @@ function playerNavPos() {
 function playerSightFloor() { return player.ride ? player.ride.from : player.f; }
 function playerPos3() { return { x: player.x, y: player.y, z: player.z }; }
 function playerVisibleFrom(a, maxD) {
-  if (state !== 'play' || G.caughtBy || G.god) return 0;
+  if (state !== 'play' || G.caughtBy || G.god || G.inJail) return 0;
   const pf = playerSightFloor();
   let okF = a.f === pf || (player.ride && a.f === pf + 1);
   if (!okF) return 0;
   if (player.cab && player.cab.door < 0.5) return 0;
   const dx = player.x - a.x, dz = player.z - a.z, d = Math.hypot(dx, dz);
+  if (player.crouch) maxD *= 0.6;   // しゃがんでいると見つかりにくい
   if (d > maxD) return 0;
   if (d > 3.2) {
     // 視野（左右およそ75度ずつ）
@@ -6059,6 +6844,12 @@ function runnerVisibleFrom(a, r, maxD) {
 function regionOf(f, x, z) { const rx = Math.floor((x - GX0) / REG), rz = Math.floor((z - GZ0) / REG); return regions[f][rz * RXN + rx] || null; }
 function oniPickPatrol(a) {
   const S = smartOf();
+  // 牢屋にだれかいる時は、ときどき見回りに行く
+  if (G.mode === 'tag' && jailCount() > 0 && Math.random() < 0.12 + S.wc * 0.15) {
+    const ang = Math.random() * Math.PI * 2;
+    let tx = JAIL.cx + Math.cos(ang) * (JAIL.r + 5), tz = JAIL.cz + Math.sin(ang) * (JAIL.r + 5);
+    if (spotOk(JAIL.f, tx, tz)) { a.claim = null; a.goal = { f: JAIL.f, x: tx, z: tz }; requestPath(a, JAIL.f, tx, tz, 0); return true; }
+  }
   let best = null, bs = -1e18;
   for (let t = 0; t < 22; t++) {
     const R = regionsList[Math.floor(Math.random() * regionsList.length)];
@@ -6082,7 +6873,14 @@ function oniPickPatrol(a) {
   requestPath(a, best.f, p[0], p[1], 0);
   return true;
 }
-function oniSetState(a, st) { a.state = st; a.stateT = 0; }
+function oniSetState(a, st) {
+  // エレベーターを使うのをやめる時は、予約を外す（かごの中にいたら外に出す）
+  if (a.state === 'evuse' && st !== 'evuse' && a.ev) {
+    if (a.ev.claim === a) a.ev.claim = null;
+    if (a.cab) oniLeaveCab(a);
+  }
+  a.state = st; a.stateT = 0;
+}
 function oniStartChase(a, tgt, isPlayer) {
   const was = a.state;
   oniSetState(a, 'chase');
@@ -6096,7 +6894,7 @@ function oniStartChase(a, tgt, isPlayer) {
   if (S.assist > 0) {
     const pos = isPlayer ? playerNavPos() : { f: tgt.f, x: tgt.x, z: tgt.z };
     for (const o of G.oni) {
-      if (o === a || !o.alive || o.state === 'chase') continue;
+      if (o === a || !o.alive || o.held || o.state === 'chase' || o.state === 'evuse') continue;
       if (o.f !== pos.f && Math.abs(o.f - pos.f) > 1) continue;
       const d = Math.hypot(o.x - pos.x, o.z - pos.z) + (o.f !== pos.f ? 25 : 0);
       if (d > S.assist) continue;
@@ -6105,14 +6903,168 @@ function oniStartChase(a, tgt, isPlayer) {
     }
   }
 }
+// ---------------------------------------------------------
+// 鬼がエレベーターを使う
+//   go（ドアの前まで歩く）→ wait（呼んで待つ）→ enter（乗る）→ ride（乗っている）→ exit（降りる）
+//   why：patrol=巡回で別の階へ / follow=プレイヤーが乗って行った階へ追いかける
+// ---------------------------------------------------------
+function oniStartEv(a, ev, toF, why, phase) {
+  oniSetState(a, 'evuse');
+  a.ev = ev; a.evTo = toF; a.evWhy = why; a.evp = phase || 'go'; a.evT = 0; a.evCallT = 0; a.evChase = false;
+  a.path = null; a.claim = null;
+  ev.claim = a;
+}
+// 鬼がエレベーターから出る（乗っていたら、かごの外へ）
+function oniLeaveCab(a) {
+  const ev = a.cab;
+  if (!ev) return;
+  const i = ev.riders.indexOf(a); if (i >= 0) ev.riders.splice(i, 1);
+  a.cab = null;
+  a.f = ev.atF >= 0 ? ev.atF : evCurFloor(ev);
+  a.y = LEVEL[a.f];
+}
+// 巡回のついでに、近くのエレベーターで別の階へ行くことがある
+function oniTryPatrolEv(a) {
+  let best = null, bd = 40;
+  for (const ev of evs) {
+    if (ev.claim || ev.riders.length || ev.service > 0) continue;
+    const [ox, oz] = evDoorOut(ev);
+    if (!spotOk(a.f, ox, oz)) continue;
+    const d = Math.hypot(ox - a.x, oz - a.z);
+    if (d < bd) { bd = d; best = ev; }
+  }
+  if (!best) return false;
+  let toF = Math.floor(Math.random() * 2); if (toF >= a.f) toF++;
+  oniStartEv(a, best, toF, 'patrol', 'go');
+  return true;
+}
+function oniEvUse(a, dt, S) {
+  const ev = a.ev, sp = oniSpd();
+  a.evT += dt;
+  a.evCallT -= dt;
+  const [ox, oz] = evDoorOut(ev);
+  let moved = 0;
+  // うまくいかない時はあきらめる（外にいる時だけ）
+  if (!a.cab && (a.evT > 30 || (a.evp === 'go' && a.pathFail > 3))) {
+    if (ev.claim === a) ev.claim = null;
+    oniSetState(a, 'patrol'); a.path = null; a.wait = 0.5;
+    return;
+  }
+  if (a.evp === 'go') {
+    a.spd = a.evWhy === 'follow' ? sp : sp * 0.6;
+    const d = Math.hypot(ox - a.x, oz - a.z);
+    if (d < 0.9) { a.evp = 'wait'; a.path = null; return; }
+    if (navLos(a.f, a.x, a.z, ox, oz)) { a.path = null; moved = agentMoveDir(a, ox - a.x, oz - a.z, a.spd, dt); agentAnim(a, moved, dt); agentFace(a, ox, oz, dt); }
+    else {
+      if ((!a.path || a.pi >= a.path.length) && !a.pathReq) requestPath(a, a.f, ox, oz, a.evWhy === 'follow' ? 3 : 1);
+      agentFollow(a, a.spd, dt);
+    }
+    if (agentStuck(a, dt, true)) a.path = null;
+    return;
+  }
+  if (a.evp === 'wait') {
+    agentAnim(a, 0, dt);
+    agentFace(a, ev.site.cx, ev.site.cz, dt);
+    const here = ev.atF === a.f && ev.state !== 'moving';
+    if (here && ev.door > 0.85) {
+      // 乗りこむ（中に人がいても入る）
+      a.evp = 'enter'; a.cab = ev; if (!ev.riders.includes(a)) ev.riders.push(a);
+      const off = (Math.random() - 0.5) * 0.9;
+      a.evIn = [ev.site.cx - ev.r.dir[0] * 0.35 + ev.az * off, ev.site.cz - ev.r.dir[1] * 0.35 + ev.ax * off];
+      ev.hold = 0.3;
+      return;
+    }
+    if (a.evCallT <= 0) {
+      a.evCallT = 1.0;
+      const coming = ev.queue.includes(a.f) || (ev.state === 'moving' && ev.targetF === a.f);
+      if (!coming && !(here && (ev.state === 'opening' || ev.state === 'open'))) evCall(ev, a.f);
+    }
+    return;
+  }
+  if (a.evp === 'enter' || a.evp === 'exit') {
+    // ドアを通る間はまっすぐ歩く（当たり判定は見ない）
+    ev.hold = 0.3;
+    if (ev.state === 'closing') ev.state = 'opening';
+    const [tx, tz] = a.evp === 'enter' ? a.evIn : evDoorOut(ev, 1.3);
+    const dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz);
+    a.spd = sp * 0.7;
+    const st = Math.min(d, a.spd * dt);
+    if (d > 1e-4) { a.x += (dx / d) * st; a.z += (dz / d) * st; a.vx = (dx / d) * a.spd; a.vz = (dz / d) * a.spd; }
+    moved = st; agentAnim(a, moved, dt); agentFace(a, tx, tz, dt, 12);
+    a.y = ev.y;
+    if (d < 0.06) {
+      if (a.evp === 'enter') {
+        a.evp = 'ride'; a.evT = 0;
+        if (a.evTo !== ev.atF) { evCall(ev, a.evTo); if (ev.state === 'open') ev.timer = Math.min(ev.timer, 1.0); }
+        else { a.evp = 'exit'; }
+      } else {
+        oniLeaveCab(a);
+        if (ev.claim === a) ev.claim = null;
+        a.vx = 0; a.vz = 0; a.path = null;
+        if (a.evChase && !G.caughtBy) { oniStartChase(a, player, true); a.last = { f: player.f, x: player.x, z: player.z, vx: 0, vz: 0 }; a.seeing = true; a.lostReq = false; }
+        else if (a.evWhy === 'follow') { oniSetState(a, 'search'); a.searchLeft = S.search; a.searchCenter = { f: a.f, x: a.x, z: a.z, vx: 0, vz: 0 }; a.look = 0.6; }
+        else { oniSetState(a, 'patrol'); a.wait = 0.3; }
+      }
+    }
+    return;
+  }
+  // ride：かごの中
+  a.y = ev.y;
+  if (ev.state !== 'moving' && ev.atF >= 0) a.f = ev.atF;
+  if (player.cab === ev && !G.caughtBy) {
+    // 同じかごにプレイヤーがいたら、つかまえに行く
+    const r = ev.r.cab, m = 0.3;
+    const tx = clamp(player.x, r[0] + m, r[2] - m), tz = clamp(player.z, r[1] + m, r[3] - m);
+    const dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz);
+    if (d > 0.05) { const st = Math.min(d, sp * dt); a.x += (dx / d) * st; a.z += (dz / d) * st; moved = st; }
+    agentFace(a, player.x, player.z, dt, 12);
+  } else agentFace(a, ox, oz, dt, 4);
+  agentAnim(a, moved, dt);
+  if (ev.state !== 'moving' && ev.door > 0.85) {
+    if (ev.atF === a.evTo) { a.evp = 'exit'; return; }
+    // 目的の階でなくても、ドアの外にプレイヤーが見えたら飛び出す
+    if (!player.cab && !player.ride && player.f === ev.atF && state === 'play' && !G.god) {
+      const d = Math.hypot(player.x - ox, player.z - oz);
+      if (d < Math.min(16, oniVis()) && sightClear(ev.atF, ox, oz, player.x, player.z)) { a.evChase = true; a.evp = 'exit'; return; }
+    }
+    if (a.evT > 40) { a.evp = 'exit'; return; }
+  }
+  if (a.evCallT <= 0 && ev.state === 'idle' && ev.atF !== a.evTo) { a.evCallT = 1.0; evCall(ev, a.evTo); }
+}
+
+// ---------------------------------------------------------
+// エスカレーターのぐるぐる対策：同じエスカレーターを何度も使うと、賢い鬼は乗り口で待ち伏せする
+// ---------------------------------------------------------
+function playerBoardedEsc(b) {
+  setCrouch(false);
+  if (G.mode !== 'tag') return;
+  const now = G.t;
+  G.escLog = (G.escLog || []).filter((e) => now - e.t < 45);
+  G.escLog.push({ id: b.site.id, t: now });
+  if (G.escLog.filter((e) => e.id === b.site.id).length >= 2) G.escLoop = { id: b.site.id, t: now };
+}
+function escLooping() {
+  return !!(G.escLoop && player.ride && player.ride.site.id === G.escLoop.id && G.t - G.escLoop.t < 60);
+}
+// 待ち伏せの場所：プレイヤーが乗った側の乗り口の前（ぐるぐる回ると、ここへもどってくる）
+function ambushSpot() {
+  const r = player.ride, s = r.site;
+  const up = playerNavPos().f > r.from;
+  const f = up ? r.from : r.from + 1;
+  const [x, z] = escPt(s, up ? -2.0 : ESC_LEN + 2.0, 0);
+  const id = navNearest(f, x, z, 6);
+  if (id < 0) return null;
+  return { f, x: navX(id), z: navZ(id), look: escPt(s, up ? 0 : ESC_LEN, 0) };
+}
+
 function oniUpdate(a, dt, S) {
   a.stateT += dt;
-  const sp = rules.oniSpeed;
-  // ---- 見る・聞く（0.15秒ごと） ----
+  const sp = oniSpd();
+  // ---- 見る・聞く（0.15秒ごと。エレベーターのかごの中では見ない） ----
   a.think -= dt;
-  if (a.think <= 0 && !a.ride) {
+  if (a.think <= 0 && !a.ride && !a.cab) {
     a.think = 0.15;
-    const vis = rules.oniVision;
+    const vis = oniVis();
     let best = null, bd = 1e9, bestP = false;
     const pd = playerVisibleFrom(a, vis);
     if (pd > 0) { best = player; bd = pd * 0.92; bestP = true; }
@@ -6135,6 +7087,9 @@ function oniUpdate(a, dt, S) {
         a.seeing = true; a.lostReq = false;
         if (best && best !== a.tgt && bd < cur * 0.55) oniStartChase(a, best, bestP);
       } else a.seeing = false;
+    } else if (best && a.state === 'ambush' && bestP && player.ride) {
+      // 待ち伏せ中：エスカレーターの上のプレイヤーは見ているだけ（降りてくるのを待つ）
+      const p = playerNavPos(); a.last = { f: p.f, x: p.x, z: p.z, vx: 0, vz: 0 };
     } else if (best) {
       // 気づくまでの時間（近いほど早い）
       const nearK = clamp(bd / vis, 0, 1);
@@ -6157,14 +7112,25 @@ function oniUpdate(a, dt, S) {
           requestPath(a, nz.f, nz.x, nz.z, 1);
         }
       }
+      // 鳴っているおとり（遠くまで聞こえる）
+      if (G.lures && G.lures.length && a.state !== 'assist' && a.state !== 'listen') {
+        for (const L of G.lures) {
+          if (L.f !== a.f || Math.hypot(L.x - a.x, L.z - a.z) > S.hear * 2.6) continue;
+          oniSetState(a, 'listen'); a.goal = { f: L.f, x: L.x, z: L.z };
+          requestPath(a, L.f, L.x, L.z, 1);
+          break;
+        }
+      }
     }
   }
   // ---- 行動 ----
   let moved = 0;
   if (a.ride) { agentRide(a, dt); return; }
+  if (a.state === 'evuse') { oniEvUse(a, dt, S); return; }
   if (a.state === 'chase') {
     a.spd = sp;
     if (!a.tgtPlayer && !a.tgt.alive) { oniSetState(a, 'patrol'); a.path = null; return; }
+    if (a.tgtPlayer && G.inJail) { oniSetState(a, 'patrol'); a.path = null; a.wait = 1; return; }
     // 逃げCPUを長く追っても捕まらない時は、あきらめて別の所を探す（プレイヤー相手はあきらめない）
     a.chaseT += dt;
     if (!a.tgtPlayer && a.chaseT > 10 + rules.oniSmart * 2) {
@@ -6175,6 +7141,16 @@ function oniUpdate(a, dt, S) {
     // エレベーターに逃げこまれた
     if (a.tgtPlayer && player.cab && a.f === player.cab.atF && player.cab.state !== 'moving') {
       oniSetState(a, 'elev'); a.ev = player.cab; a.path = null; return;
+    }
+    // 同じエスカレーターでぐるぐる逃げている：うしろを追わずに、乗り口で待ち伏せする（賢さ3以上）
+    if (a.tgtPlayer && rules.oniSmart >= 3 && escLooping()) {
+      const sp2 = ambushSpot();
+      if (sp2 && !G.oni.some((o) => o !== a && o.state === 'ambush' && o.goal && o.goal.f === sp2.f && Math.hypot(o.goal.x - sp2.x, o.goal.z - sp2.z) < 3)) {
+        oniSetState(a, 'ambush'); a.goal = sp2; a.path = null; a.ambT = 0;
+        requestPath(a, sp2.f, sp2.x, sp2.z, 3);
+        if (!G.ambushNoted) { G.ambushNoted = true; toast('ハンターに先回りされるかも…！', 2.2); }
+        return;
+      }
     }
     if (a.seeing) {
       const p = a.tgtPlayer ? { f: playerSightFloor(), x: player.x, z: player.z } : a.tgt;
@@ -6216,6 +7192,20 @@ function oniUpdate(a, dt, S) {
     const ev = a.ev;
     a.spd = sp;
     if (!player.cab || player.cab !== ev) { oniSetState(a, 'search'); a.searchLeft = S.search * 0.6; a.searchCenter = { f: a.f, x: a.x, z: a.z, vx: 0, vz: 0 }; return; }
+    // プレイヤーを乗せたかごが行ってしまった：階数ランプを見て、その階へ追いかける
+    if (ev.state === 'moving' && ev.atF !== a.f) {
+      const toF = ev.targetF;
+      if (toF !== a.f) {
+        const [wx, wz] = evDoorOut(ev);
+        // エレベーターを呼びもどして乗る（ほかの鬼が使っていなければ）
+        if ((rules.oniSmart >= 3 || Math.random() < 0.5) && !ev.claim) { oniStartEv(a, ev, toF, 'follow', Math.hypot(wx - a.x, wz - a.z) < 1.4 ? 'wait' : 'go'); return; }
+        // エスカレーターでその階のエレベーター前へ
+        const [tx, tz] = evDoorOut(ev, 1.6);
+        oniSetState(a, 'assist'); a.goal = { f: toF, x: tx, z: tz }; a.path = null;
+        requestPath(a, toF, tx, tz, 3);
+        return;
+      }
+    }
     const [dx, dz] = ev.r.dir;
     const ox = ev.site.cx + dx * (EV_HALF + 0.9), oz = ev.site.cz + dz * (EV_HALF + 0.9);
     const d = Math.hypot(ox - a.x, oz - a.z);
@@ -6231,7 +7221,25 @@ function oniUpdate(a, dt, S) {
       agentFace(a, ev.site.cx, ev.site.cz, dt);
       if (ev.atF === a.f && ev.state !== 'moving' && ev.door < 0.3 && ev.state !== 'opening') evCall(ev, a.f);
     }
-    if (ev.state === 'moving' && ev.atF !== a.f) { oniSetState(a, 'search'); a.searchLeft = S.search * 0.5; a.searchCenter = { f: a.f, x: a.x, z: a.z, vx: 0, vz: 0 }; }
+    return;
+  }
+  if (a.state === 'ambush') {
+    a.spd = sp;
+    const g = a.goal;
+    const d = g.f === a.f ? Math.hypot(g.x - a.x, g.z - a.z) : 99;
+    if (d > 0.7) {
+      if (g.f === a.f && navLos(a.f, a.x, a.z, g.x, g.z)) { a.path = null; moved = agentMoveDir(a, g.x - a.x, g.z - a.z, sp, dt); agentAnim(a, moved, dt); agentFace(a, g.x, g.z, dt); }
+      else { if ((!a.path || a.pi >= a.path.length) && !a.pathReq) requestPath(a, g.f, g.x, g.z, 3); agentFollow(a, sp, dt); }
+      if (agentStuck(a, dt, true)) a.path = null;
+    } else {
+      a.ambT += dt;
+      agentAnim(a, 0, dt);
+      agentFace(a, g.look[0], g.look[1], dt, 6);
+    }
+    // 待ちすぎた／プレイヤーが別の方へ行った：探しに行く
+    if (a.stateT > 22 || (!player.ride && a.ambT > 5) || (!player.ride && a.stateT > 12)) {
+      oniSetState(a, 'search'); a.searchLeft = S.search; a.searchCenter = { ...(a.last || { f: a.f, x: a.x, z: a.z }), vx: 0, vz: 0 }; a.path = null; a.look = 0.5;
+    }
     return;
   }
   if (a.state === 'search') {
@@ -6246,6 +7254,12 @@ function oniUpdate(a, dt, S) {
       return;
     }
     if (!a.path && !a.pathReq) {
+      // 近くのエレベーターにプレイヤーが乗っていそうなら、調べに行く
+      const pc = player.cab;
+      if (pc && pc.atF === a.f && pc.state !== 'moving' && !G.god) {
+        const [ex, ez] = evDoorOut(pc);
+        if (Math.hypot(ex - a.x, ez - a.z) < 22 && Math.random() < 0.35 + S.wc * 0.5) { oniSetState(a, 'elev'); a.ev = pc; a.tgtPlayer = true; a.path = null; return; }
+      }
       // 最後に見た場所のまわりの「隠れていそうな所」を選ぶ
       const c = a.searchCenter;
       let best = null, bs = -1e9;
@@ -6282,6 +7296,11 @@ function oniUpdate(a, dt, S) {
     a.spd = sp * (a.state === 'assist' ? 0.92 : 0.8);
     const done = agentFollow(a, a.spd, dt);
     if ((done && !a.pathReq) || a.stateT > 25) {
+      const pc = player.cab;
+      if (pc && pc.atF === a.f && pc.state !== 'moving' && !G.god) {
+        const [ex, ez] = evDoorOut(pc);
+        if (Math.hypot(ex - a.x, ez - a.z) < 12) { oniSetState(a, 'elev'); a.ev = pc; a.tgtPlayer = true; a.path = null; return; }
+      }
       oniSetState(a, 'search'); a.searchLeft = S.search * 0.6; a.searchCenter = { ...(a.goal || { f: a.f, x: a.x, z: a.z }), vx: 0, vz: 0 }; a.path = null; a.look = 0.8;
     }
     if (agentStuck(a, dt, true)) { a.path = null; if (a.goal) requestPath(a, a.goal.f, a.goal.x, a.goal.z, 1); }
@@ -6290,7 +7309,11 @@ function oniUpdate(a, dt, S) {
   // patrol
   a.spd = sp * 0.6;
   if (a.wait > 0) { a.wait -= dt; agentAnim(a, 0, dt); if (a.wait < 0.6) a.yaw += dt * 1.2; return; }
-  if (!a.path && !a.pathReq) { oniPickPatrol(a); return; }
+  if (!a.path && !a.pathReq) {
+    // ときどき、エレベーターで別の階へ（ドアが開いたら鬼が乗っていた、が起きる）
+    if (Math.random() < 0.06 + rules.oniSmart * 0.02 && oniTryPatrolEv(a)) return;
+    oniPickPatrol(a); return;
+  }
   const done = agentFollow(a, a.spd, dt);
   if (done && a.path && !a.pathReq) { a.path = null; a.wait = 0.8 + Math.random() * 2.2; if (a.claim) a.claim.last = G.t; }
   if (agentStuck(a, dt, !!a.path)) { a.path = null; if (a.stuckT > 2) { a.wait = 0.5; } }
@@ -6329,6 +7352,7 @@ function runnerThreat(a) {
     const chasingMe = o.state === 'chase' && o.tgt === a;
     if (o.f !== a.f && !chasingMe) continue;
     const d = Math.hypot(o.x - a.x, o.z - a.z);
+    if (o.held && d > 9) continue;   // 待機中のハンターは、すぐ近くの時だけこわがる
     if (d > (chasingMe ? 45 : see)) continue;
     if (!chasingMe && d > 4 && !sightClear(a.f, a.x, a.z, o.x, o.z)) continue;
     const k = chasingMe ? d * 0.6 : d;
@@ -6355,7 +7379,7 @@ function runnerPickFlee(a, o) {
   }
   // 近くのエスカレーターで別の階へ逃げる手も
   for (const P of PORTALS) {
-    if (P.fa !== a.f) continue;
+    if (P.fa !== a.f || P.rev) continue;
     const d = Math.hypot(P.xa - a.x, P.za - a.z);
     if (d > 16) continue;
     const dO = Math.hypot(P.xa - o.x, P.za - o.z);
@@ -6431,9 +7455,17 @@ function runnerUpdate(a, dt) {
     if (a.stateT > lim) { a.state = 'wander'; a.stateT = 0; }
     return;
   }
+  if (a.state === 'rescue') {
+    // 牢屋へ助けに行く（着いたら updateJail が開ける）
+    a.spd = 3.6 * P.spd;
+    const done = agentFollow(a, a.spd, dt);
+    if ((done && !a.pathReq) || a.stateT > 90 || jailCount() === 0) { a.state = 'wander'; a.stateT = 0; a.path = null; }
+    if (agentStuck(a, dt, true)) { a.path = null; if (a.goal) requestPath(a, a.goal.f, a.goal.x, a.goal.z, 1); }
+    return;
+  }
   // wander
   a.spd = (P.shopper ? 1.7 : 2.6) * P.spd;
-  if (!a.path && !a.pathReq) { runnerPickWander(a); return; }
+  if (!a.path && !a.pathReq) { if (runnerTryRescue(a)) return; runnerPickWander(a); return; }
   const done = agentFollow(a, a.spd, dt);
   if (done && a.path && !a.pathReq) {
     a.path = null;
@@ -6472,20 +7504,31 @@ function updateGame(dt) {
     G.count -= dt;
     const now = Math.ceil(G.count);
     if (now !== before && now > 0 && now <= 3) sfxBeep(false);
-    if (G.count <= 0) { G.phase = 'run'; toast('鬼が動き出した！', 2.2); sfxBeep(true); }
+    if (G.count <= 0) { G.count = 0; G.phase = 'run'; sfxBeep(true); releaseHunters(1); }
   } else if (G.phase === 'run') {
     G.timeLeft -= dt;
     if (G.timeLeft <= 60 && !G.warned60) { G.warned60 = true; toast('のこり1分！', 2.2); sfxChime(); }
     if (G.timeLeft <= 10 && Math.ceil(G.timeLeft) !== G.warned10) { G.warned10 = Math.ceil(G.timeLeft); if (G.warned10 > 0) sfxBeep(false); }
-    if (G.timeLeft <= 0) { G.timeLeft = 0; gameEnd(true); return; }
+    if (G.timeLeft <= 0) {
+      G.timeLeft = 0;
+      // 牢屋の中で時間切れは負け
+      if (G.inJail) { G.jailLose = '牢屋の中で時間切れ…'; gameEnd(false); } else gameEnd(true);
+      return;
+    }
   }
+  updateRelease(dt);
+  updateBroadcast(dt);
+  if (G.phase === 'run') { updateCabCamp(dt); updateEvents(dt); }
+  updatePickups(dt);
+  updateJail(dt);
+  if (G.result) return;
   updatePaths();
   // 遠くの人は、計算の回数を減らす（見た目はなめらかなまま）
   const pf = playerSightFloor();
   for (const a of G.agents) {
     if (!a.alive) continue;
     const far = a.f !== pf ? Math.hypot(a.x - player.x, a.z - player.z) > 25 : Math.hypot(a.x - player.x, a.z - player.z) > 70;
-    const busy = a.kind === 'oni' && (a.state === 'chase' || a.state === 'elev');
+    const busy = a.kind === 'oni' && (a.state === 'chase' || a.state === 'elev' || a.state === 'evuse' || a.state === 'ambush');
     let step = dt;
     if (far && !busy) {
       a.lod += dt;
@@ -6493,7 +7536,11 @@ function updateGame(dt) {
       step = Math.min(0.25, a.lod); a.lod = 0;
     }
     if (a.kind === 'oni') {
-      if (G.phase === 'count') { agentAnim(a, 0, step); continue; }
+      // 放出前のハンターは、ボックスの中で外を向いて立っている（ときどき首をふる）
+      if (G.phase === 'count' || a.held) {
+        a.yaw = a.holdYaw + Math.sin(G.t * 0.7 + a.idx * 1.7) * 0.35;
+        a.vx = 0; a.vz = 0; agentAnim(a, 0, step); continue;
+      }
       oniUpdate(a, step, S);
     } else runnerUpdate(a, step);
   }
@@ -6501,9 +7548,9 @@ function updateGame(dt) {
   // 捕まえる判定
   if (G.phase === 'run') {
     for (const o of G.oni) {
-      if (!o.alive) continue;
+      if (!o.alive || o.held) continue;
       // プレイヤー
-      if (!G.caughtBy && state === 'play' && !G.god) {
+      if (!G.caughtBy && state === 'play' && !G.god && !G.inJail && !(G.safeT > 0)) {
         const dy = Math.abs(o.y - player.y);
         const d = Math.hypot(o.x - player.x, o.z - player.z);
         let hit = dy < 1.1 && d < 0.85;
@@ -6528,18 +7575,47 @@ function updateGame(dt) {
   updateGameHud(dt);
   drawAgents();
 }
+// エレベーターに長くいると「点検」で止まり、警報が鳴って鬼が集まってくる（無敵の場所にしない）
+const CAB_WARN = 12, CAB_LIMIT = 20, CAB_SERVICE = 10;
+function updateCabCamp(dt) {
+  const ev = player.cab;
+  if (ev && !G.god) {
+    G.cabT += dt;
+    if (G.cabT > CAB_WARN && !G.cabWarned) { G.cabWarned = true; toast('エレベーターに長くいると、点検で止まります！', 2.4); }
+    if (G.cabT > CAB_LIMIT && !(ev.service > 0) && ev.state !== 'moving' && ev.atF >= 0) {
+      ev.service = CAB_SERVICE; ev.queue.length = 0;
+      broadcast(`${FLOOR_NAMES[ev.atF]}のエレベーターは、点検のため一時停止します`, 4);
+      G.cabT = CAB_LIMIT - 10; G.cabWarned = false;
+    }
+  } else G.cabT = Math.max(0, G.cabT - dt * 2);
+  // 点検中のエレベーターは警報を鳴らす（鬼に聞こえる）
+  for (const e of evs) {
+    if (!(e.service > 0) || e.atF < 0) continue;
+    const [ox, oz] = evDoorOut(e);
+    G.noise = { f: e.atF, x: ox, z: oz, t: G.t, loud: 3.2 };
+    G.alarmT -= dt;
+    if (G.alarmT <= 0) {
+      G.alarmT = 0.9;
+      const d = Math.hypot(player.x - ox, player.z - oz) + (player.f !== e.atF ? 30 : 0);
+      if (d < 50) sfxAlarm(1 - d / 50);
+    }
+  }
+}
 function runnerCaught(r, o) {
-  r.alive = false; r.path = null;
-  if (r.pathReq) r.pathReq.cancel = true;
+  if (r.safeT > 0) return;   // 牢屋から出たばかりは捕まらない
+  runnerToJail(r);
   o.state = 'patrol'; o.path = null; o.wait = 1.2; o.tgt = null;
   const left = runnersLeft();
   const d = Math.hypot(r.x - player.x, r.z - player.z);
-  toast(`逃げCPUが捕まった！ のこり${left}人`, 2.0);
+  toast(`逃げCPUが捕まって牢屋へ！ のこり${left}人`, 2.0);
   if (d < 45 && r.f === playerSightFloor()) sfxCatchFar(d);
 }
 function playerCaught(o) {
   G.caughtBy = o; G.caughtT = 0;
   state = 'caught';
+  // 確保の演出：画面が白く光って「確保！」、カメラがゆれる
+  const fx = $('caught-fx'); fx.classList.remove('hidden', 'go'); void fx.offsetWidth; fx.classList.add('go');
+  G.shake = 1; $('flicker').style.opacity = '0';
   input.keys.clear(); input.joyX = 0; input.joyY = 0;
   if (mapOpen) toggleMapForce(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -6549,6 +7625,7 @@ function toggleMapForce(open) { mapOpen = open; $('map-overlay').classList.toggl
 // 捕まった時の演出（鬼の方を向く）
 function updateCaught(dt) {
   G.caughtT += dt;
+  if (G.meshes && G.meshes.me) { G.meshes.me.count = 0; G.meshes.meShadow.visible = false; }   // つかまった演出は一人称で
   const o = G.caughtBy;
   if (o) {
     const ty = Math.atan2(-(o.x - player.x), -(o.z - player.z));
@@ -6556,19 +7633,32 @@ function updateCaught(dt) {
     player.yaw += d * Math.min(1, dt * 9);
     player.pitch += (0.08 - player.pitch) * Math.min(1, dt * 6);
     o.yaw = Math.atan2(-(player.x - o.x), -(player.z - o.z));
-    agentAnim(o, 0, dt);
-    camera.position.set(player.x, player.y + CONFIG.eyeHeight - Math.min(0.35, G.caughtT * 0.4), player.z);
-    camera.rotation.set(player.pitch, player.yaw, Math.min(0.12, G.caughtT * 0.15), 'YXZ');
+    // ハンターが目の前までつめよってくる
+    const od = Math.hypot(player.x - o.x, player.z - o.z);
+    if (od > 0.75 && !o.cab) { const k = Math.min(1, dt * 6) * (od - 0.75) / od; o.x += (player.x - o.x) * k; o.z += (player.z - o.z) * k; agentAnim(o, 0.05, dt); }
+    else agentAnim(o, 0, dt);
+    o.lean = 0.18;
+    G.shake = Math.max(0, (G.shake || 0) - dt * 1.6);
+    const sh = G.shake * G.shake * 0.06;
+    camera.position.set(player.x + (Math.random() - 0.5) * sh, player.y + CONFIG.eyeHeight - Math.min(0.35, G.caughtT * 0.4) + (Math.random() - 0.5) * sh, player.z + (Math.random() - 0.5) * sh);
+    camera.rotation.set(player.pitch + (Math.random() - 0.5) * sh * 0.6, player.yaw, Math.min(0.12, G.caughtT * 0.15), 'YXZ');
+    // 最後は色がぬけていく
+    if (G.caughtT > 0.8) canvas.style.filter = `grayscale(${Math.min(1, (G.caughtT - 0.8) * 1.4).toFixed(2)})`;
   }
   G.danger = 1;
   $('danger').style.opacity = String(Math.min(1, 0.5 + G.caughtT));
   drawAgents();
-  if (G.caughtT > 1.6) gameEnd(false);
+  if (G.caughtT > 1.6) {
+    // なかまが残っていれば牢屋へ。だれもいなければゲームオーバー
+    if (freeRunners() > 0) playerToJail(); else { G.jailLose = '助けに来られるなかまがいなかった…'; gameEnd(false); }
+  }
 }
 function gameEnd(win) {
   if (G.result) return;
   const survived = G.timeTotal - G.timeLeft;
-  G.result = { win, survived, left: runnersLeft(), total: G.runners.length, spotted: G.spottedCount, dist: G.dist };
+  G.result = { win, survived, left: runnersLeft(), total: G.runners.length, spotted: G.spottedCount, dist: G.dist, coins: G.coins || 0 };
+  G.result.bestCoins = G.result.coins > record.coins;
+  if (G.result.coins > record.coins) record.coins = G.result.coins;
   record.plays++;
   if (win) record.wins++;
   const isBest = record.plays > 0 && survived > record.best + 0.5;
@@ -6576,6 +7666,7 @@ function gameEnd(win) {
   saveRecord();
   state = 'over';
   G.phase = 'over';
+  $('jail-info').classList.add('hidden');
   input.keys.clear(); input.joyX = 0; input.joyY = 0;
   if (mapOpen) toggleMapForce(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -6586,10 +7677,12 @@ const fmtTime = (s) => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s /
 function showResult(r, isBest) {
   $('res-title').textContent = r.win ? '逃げ切り成功！' : 'つかまった…';
   $('res-title').className = r.win ? 'win' : 'lose';
-  $('res-sub').textContent = r.win ? `${fmtTime(G.timeTotal)} 逃げ切った！` : `${fmtTime(r.survived)} 逃げた${isBest ? '（自己ベスト！）' : ''}`;
+  $('res-sub').textContent = r.win ? `${fmtTime(G.timeTotal)} 逃げ切った！` : `${G.jailLose ? G.jailLose + ' ' : ''}${fmtTime(r.survived)} 逃げた${isBest ? '（自己ベスト！）' : ''}`;
   const rows = [
     ['逃げた時間', fmtTime(r.survived) + (isBest && r.win ? '（自己ベスト！）' : '')],
     ['生き残った逃げCPU', `${r.left} / ${r.total}人`],
+    ['集めたコイン', `${r.coins}枚${r.bestCoins ? '（最高記録！）' : ''}`],
+    ['牢屋に入った回数／助けた人数', `${G.jailedTimes || 0}回 ／ ${G.rescues || 0}人`],
     ['鬼に見つかった回数', `${r.spotted}回`],
     ['走った距離', `${Math.round(r.dist)}m`],
     ['これまでの成績', `${record.wins}勝 / ${record.plays}回`],
@@ -6615,11 +7708,14 @@ function staminaTick(dt, dashing, moved) {
     if (G.stamina <= 0) { G.stamina = 0; G.tired = true; }
     // ダッシュの足音は遠くまで聞こえる
     G.noise = { f: player.f, x: player.x, z: player.z, t: G.t, loud: 1 };
+  } else if (player.ride) {
+    // エスカレーターに乗っている間は回復しない（ぐるぐる回って休めないように）
   } else {
     const rate = moved > 0.002 ? G.staminaMax / 13 : G.staminaMax / 8;
     G.stamina = Math.min(G.staminaMax, G.stamina + dt * rate * m);
     if (G.tired && G.stamina >= G.staminaMax * 0.35) G.tired = false;
-    if (moved > 0.002 && !player.ride) G.noise = { f: player.f, x: player.x, z: player.z, t: G.t, loud: 0.35 };
+    // しゃがんで歩くと足音がしない
+    if (moved > 0.002 && !player.ride && !player.crouch) G.noise = { f: player.f, x: player.x, z: player.z, t: G.t, loud: 0.35 };
   }
   if (!player.ride) G.dist += moved;
 }
@@ -6632,7 +7728,7 @@ function updateDanger(dt) {
   G.chasing = false;
   const pf = playerSightFloor();
   for (const o of G.oni) {
-    if (!o.alive) continue;
+    if (!o.alive || o.held) continue;
     const d = Math.hypot(o.x - player.x, o.z - player.z) + (o.f !== pf ? 30 : 0);
     if (o.state === 'chase' && o.tgtPlayer) {
       G.chasing = true;
@@ -6647,6 +7743,15 @@ function updateDanger(dt) {
   G.danger += (dz - G.danger) * Math.min(1, dt * 3);
   const el = $('danger');
   el.style.opacity = String(G.danger * 0.85);
+  // 追ってくる鬼が近いと、照明がチカチカする
+  const near = dirO && G.phase === 'run' ? clamp(1 - dirD / 16, 0, 1) : 0;
+  G.nearK = near;
+  G.flickT = (G.flickT || 0) - dt;
+  if (G.flickT <= 0) {
+    const fl = $('flicker');
+    if (near > 0 && Math.random() < 0.3 + near * 0.45) { fl.style.opacity = String(0.06 + Math.random() * 0.32 * near); G.flickT = 0.04 + Math.random() * 0.09; }
+    else { fl.style.opacity = '0'; G.flickT = 0.08 + Math.random() * 0.45 * (1 - near) + 0.04; }
+  }
   // 心臓の音
   if (G.danger > 0.2) {
     G.heartT -= dt;
@@ -6663,7 +7768,7 @@ function updateDanger(dt) {
   } else arr.classList.add('hidden');
   // 鬼の足音（近い鬼だけ・左右にふる）
   for (const o of G.oni) {
-    if (!o.alive || o.ride || G.phase !== 'run') continue;
+    if (!o.alive || o.ride || o.held || G.phase !== 'run') continue;
     if (o.f !== pf) { o.stepAcc = 0; continue; }
     const d = Math.hypot(o.x - player.x, o.z - player.z);
     if (d > 24) { o.stepAcc = 0; continue; }
@@ -6683,7 +7788,10 @@ function updateGameHud(dt) {
     t.textContent = fmtTime(G.timeLeft);
     const c = $('countdown');
     c.classList.remove('hidden');
-    c.innerHTML = `<small>鬼が動き出すまで</small>${Math.ceil(G.count)}`;
+    // 残り10秒までは小さく上に、10秒を切ったら大きく真ん中に
+    const big = G.count <= 10;
+    c.classList.toggle('small', !big);
+    c.innerHTML = big ? `<small>ハンター放出まで</small>${Math.ceil(G.count)}` : `<small>ハンター放出まで</small>${fmtTime(G.count)}`;
   } else {
     $('countdown').classList.add('hidden');
     t.textContent = fmtTime(G.timeLeft);
@@ -6734,6 +7842,36 @@ function sfxCaught() {
   tone(660, t, 0.3, 'square', 0.06); tone(440, t + 0.25, 0.6, 'square', 0.06);
 }
 function sfxWin() { if (!auOk()) return; const t = AU.ctx.currentTime; [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, t + i * 0.12, 0.6, 'triangle', 0.1)); tone(1047, t + 0.7, 1.4, 'sine', 0.08); }
+// サイレン（ハンター放出の合図。上がって下がる音を2回）
+function sfxSiren() {
+  if (!auOk()) return;
+  const ctx = AU.ctx, t = ctx.currentTime;
+  for (const [type, vol, mul] of [['sawtooth', 0.05, 1], ['square', 0.025, 1.006]]) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), lp = ctx.createBiquadFilter();
+    o.type = type; lp.type = 'lowpass'; lp.frequency.value = 2400;
+    o.frequency.setValueAtTime(520 * mul, t);
+    for (let k = 0; k < 2; k++) {
+      o.frequency.linearRampToValueAtTime(1150 * mul, t + k * 1.3 + 0.65);
+      o.frequency.linearRampToValueAtTime(520 * mul, t + k * 1.3 + 1.3);
+    }
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.08);
+    g.gain.setValueAtTime(vol, t + 2.35); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
+    o.connect(lp); lp.connect(g); g.connect(AU.master);
+    o.start(t); o.stop(t + 2.65);
+  }
+}
+// 館内放送の前のチャイム（ピンポンパンポーン）
+function sfxAnnounce() {
+  if (!auOk()) return;
+  const t = AU.ctx.currentTime;
+  [784, 988, 1175, 1568].forEach((f, i) => { tone(f, t + i * 0.2, 0.7, 'sine', 0.07, 0.01); tone(f * 2, t + i * 0.2, 0.3, 'sine', 0.012, 0.01); });
+}
+// 点検の警報（ジリリリ）
+function sfxAlarm(vol) {
+  if (!auOk() || vol <= 0) return;
+  const t = AU.ctx.currentTime, v = 0.02 + vol * 0.06;
+  for (let k = 0; k < 6; k++) { tone(1480, t + k * 0.11, 0.06, 'square', v, 0.003); tone(1960, t + k * 0.11 + 0.03, 0.05, 'square', v * 0.6, 0.003); }
+}
 function sfxLose() { if (!auOk()) return; const t = AU.ctx.currentTime; [392, 349, 311, 262].forEach((f, i) => tone(f, t + i * 0.22, 0.5, 'triangle', 0.08)); }
 
 // ---------------------------------------------------------
@@ -6748,6 +7886,8 @@ const RULE_FMT = {
   stamina: (v) => `${v.toFixed(1)}秒`,
   staminaRegen: (v) => `${v.toFixed(1)}倍`,
   timeMin: (v) => `${v}分`,
+  releaseSec: (v) => `${v}秒`,
+  wave2Min: (v) => (v <= 0 ? 'なし（最初に全員）' : `放出の${v}分後`),
 };
 function refreshRulesUI() {
   for (const k in RULE_DEFS) {
@@ -6784,6 +7924,8 @@ function bindRules() {
 const Q = () => CONFIG.quality[settings.quality] || CONFIG.quality.mid;
 const player = { f: 0, x: 190, z: 35, y: 0, yaw: Math.PI, pitch: -0.04, vx: 0, vz: 0, ride: null, cab: null, bob: 0, stepDist: 0, moving: false };
 function blockedAt(f, x, z, r) {
+  if (G.hbox && hboxHit(f, x, z, r)) return true;   // ハンターボックスの柵
+  if (G.inJail && jailBlocks(f, x, z, r)) return true;   // 牢屋の中
   const g = GRID[f];
   const i0 = Math.floor((x - r - GX0) / CELL), i1 = Math.floor((x + r - GX0) / CELL);
   const k0 = Math.floor((z - r - GZ0) / CELL), k1 = Math.floor((z + r - GZ0) / CELL);
@@ -6833,8 +7975,11 @@ function updatePlayer(dt) {
   // 移動
   const [ix, iz] = moveInput();
   const wantDash = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight') || input.touchDash;
-  const dash = wantDash && staminaCanDash();   // 鬼ごっこ中はスタミナが切れるとダッシュできない
-  const speed = dash ? CONFIG.dashSpeed : CONFIG.walkSpeed;
+  // ダッシュしようとしたら立ち上がる
+  if (wantDash && player.crouch && (ix || iz)) setCrouch(false);
+  const dash = wantDash && staminaCanDash() && !player.crouch;   // 鬼ごっこ中はスタミナが切れるとダッシュできない
+  const speed = player.crouch ? CONFIG.walkSpeed * 0.45 : dash ? CONFIG.dashSpeed : CONFIG.walkSpeed;
+  player.eye = (player.eye || CONFIG.eyeHeight) + ((player.crouch ? 1.05 : CONFIG.eyeHeight) - (player.eye || CONFIG.eyeHeight)) * Math.min(1, dt * 10);
   const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
   const wx = (ix * cy + iz * -sy) * speed, wz = (ix * -sy + iz * -cy) * speed;
   const k = Math.min(1, dt * 11);
@@ -6860,7 +8005,7 @@ function updatePlayer(dt) {
         const prx = player.x + (player.vx / vl) * (R + 0.2), prz = player.z + (player.vz / vl) * (R + 0.2);
         if (cellCode(f, prx, prz) === C_ESC) {
           const b = tryBoard(f, prx, prz, player.vx, player.vz);
-          if (b) { player.ride = b; player.cab = null; break; }
+          if (b) { player.ride = b; player.cab = null; playerBoardedEsc(b); break; }
         }
       }
       let ok = false;
@@ -6882,7 +8027,7 @@ function updatePlayer(dt) {
     }
     // エレベーターのかご
     const ev = evAt(player.x, player.z);
-    if (ev && (ev.atF === player.f || player.cab === ev)) player.cab = ev;
+    if (ev && (ev.atF === player.f || player.cab === ev)) { player.cab = ev; if (player.crouch) setCrouch(false); }
     else if (!ev) player.cab = null;
     player.y = player.cab ? player.cab.y : LEVEL[player.f];
   }
@@ -6894,11 +8039,85 @@ function updatePlayer(dt) {
     player.bob += moved * 2.1;
     player.stepDist += moved;
     const stepLen = dash ? 1.05 : 0.78;
-    if (player.stepDist > stepLen) { player.stepDist = 0; if (!player.ride) sfxStep(dash); }
+    if (player.stepDist > stepLen) { player.stepDist = 0; if (!player.ride && !player.crouch) sfxStep(dash); }
   }
   const bobY = player.ride ? 0 : Math.sin(player.bob * Math.PI) * 0.035;
-  camera.position.set(player.x, player.y + CONFIG.eyeHeight + bobY, player.z);
-  camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+  player.walkPh = (player.walkPh || 0) + moved * 2.4;
+  player.walkAmp = (player.walkAmp || 0) + (((moved / Math.max(dt, 1e-3)) > 0.3 ? (dash ? 0.85 : 0.5) : 0) - (player.walkAmp || 0)) * Math.min(1, dt * 7);
+  updateCamera(dt, bobY);
+}
+// ---------------------------------------------------------
+// 視点（F4／視点ボタンで 一人称 → 三人称・前から → 三人称・うしろから）
+// ---------------------------------------------------------
+const VIEW_NAMES = ['一人称', '三人称（前から）', '三人称（うしろから）'];
+// しゃがむ（C／しゃがむボタン）：遅いけど足音がせず、鬼に見つかりにくい
+function setCrouch(on) {
+  if (player.ride || player.cab) on = false;
+  if (player.crouch === on) return;
+  player.crouch = on;
+  const b = $('btn-crouch'); if (b) b.classList.toggle('on', on);
+  $('hud').classList.toggle('crouching', on);
+}
+function cycleView() {
+  settings.view = (settings.view + 1) % 3;
+  saveSettings();
+  camDist = 0.5;
+  toast(`視点：${VIEW_NAMES[settings.view]}`, 1.4);
+}
+let camDist = 0.5;
+// カメラを置ける所か（壁・柱・店のガラスの中には入れない）
+function camFree(f, x, y, z) {
+  if (y < LEVEL[f] + 0.15 || y > ceilY(f) - 0.12 + (f < 2 ? 0 : 0)) {
+    // 吹き抜けの上なら天井を気にしない
+    if (!(y > LEVEL[f] && cellCode(f, x, z) === C_VOID)) return false;
+  }
+  const c = cellCode(f, x, z);
+  if (c === C_WALK || c === C_ESC || c === C_VOID) return true;
+  if (c === C_EV && player.cab) return inRect(x, z, player.cab.r.cab, -0.12);
+  return false;
+}
+function updateCamera(dt, bobY) {
+  const view = settings.view;
+  const M = G.meshes;
+  const hy = player.y + (player.eye || CONFIG.eyeHeight) + (bobY || 0);
+  const third = view !== 0 && state === 'play';
+  const ch = $('crosshair'), hide = third && view === 1;
+  if (ch.dataset.h !== String(hide)) { ch.dataset.h = String(hide); ch.style.visibility = hide ? 'hidden' : ''; }
+  if (M && M.me) {
+    M.me.count = third ? 1 : 0;
+    M.meShadow.visible = third && !player.ride;
+    if (third) {
+      _ao.position.set(player.x, player.y, player.z); _ao.rotation.set(player.crouch ? 0.18 : 0, player.yaw, 0); _ao.scale.set(1, player.crouch ? 0.72 : 1, 1); _ao.updateMatrix();
+      M.me.setMatrixAt(0, _ao.matrix); M.me.instanceMatrix.needsUpdate = true;
+      M.me.geometry.attributes.iWalk.setXY(0, player.walkPh || 0, player.walkAmp || 0); M.me.geometry.attributes.iWalk.needsUpdate = true;
+      M.meShadow.position.set(player.x, player.y + 0.013, player.z); M.meShadow.rotation.set(0, player.yaw, 0); M.meShadow.scale.set(0.62, 1, 0.5);
+    }
+  }
+  if (!third) {
+    camera.position.set(player.x, hy, player.z);
+    camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+    return;
+  }
+  const f = player.ride ? player.ride.from : player.f;
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  const cp = Math.cos(player.pitch), sp = Math.sin(player.pitch);
+  const head = [player.x, player.y + (player.crouch ? 1.15 : 1.55), player.z];
+  let dir, want;
+  if (view === 2) { dir = [-fx * cp, -sp + 0.12, -fz * cp]; want = 3.6; }    // うしろの少し上
+  else { dir = [fx * cp, sp * 0.6 + 0.05, fz * cp]; want = 2.8; }             // 前から自分の顔を見る
+  const dl = Math.hypot(dir[0], dir[1], dir[2]); dir = dir.map((v) => v / dl);
+  // 壁に当たる所までカメラを近づける
+  let free = want;
+  const cf = player.ride ? (player.y > LEVEL[f] + 2.5 && f < 2 ? f + 1 : f) : f;
+  for (let t = 0.3; t <= want; t += 0.1) {
+    if (!camFree(cf, head[0] + dir[0] * t, head[1] + dir[1] * t, head[2] + dir[2] * t)) { free = Math.max(0.25, t - 0.3); break; }
+  }
+  camDist = free < camDist ? free : camDist + (free - camDist) * Math.min(1, dt * 4);
+  camera.position.set(head[0] + dir[0] * camDist, head[1] + dir[1] * camDist, head[2] + dir[2] * camDist);
+  if (view === 2) camera.rotation.set(player.pitch - 0.08, player.yaw, 0, 'YXZ');
+  else camera.lookAt(head[0], head[1] - 0.1, head[2]);
+  // カメラがとても近い時は、自分の体で前が見えなくならないように隠す
+  if (M && M.me && camDist < 0.7) { M.me.count = 0; M.meShadow.visible = false; }
 }
 function updateRide(dt) {
   const r = player.ride, s = r.site;
@@ -6955,6 +8174,9 @@ function bindInput() {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     if (e.code === 'KeyE' || e.code === 'Enter') doAction();
     if (e.code === 'KeyM') toggleMap();
+    if (e.code === 'F4') { e.preventDefault(); cycleView(); }
+    if (e.code === 'KeyC' && !e.repeat) setCrouch(!player.crouch);
+    if (e.code === 'KeyQ' && !e.repeat) throwLure();
     if (e.code === 'KeyP') pauseGame();
     if (e.code === 'Escape' && mapOpen) toggleMap(false);
     if (player.cab && ['Digit1', 'Digit2', 'Digit3', 'Numpad1', 'Numpad2', 'Numpad3'].includes(e.code)) evSelect(parseInt(e.code.slice(-1), 10) - 1);
@@ -7031,7 +8253,13 @@ function bindInput() {
   const lookEnd = (e) => { if (e.pointerId === lookId) lookId = null; };
   lookZone.addEventListener('pointerup', lookEnd);
   lookZone.addEventListener('pointercancel', lookEnd);
+  $('btn-crouch').addEventListener('pointerdown', (e) => {
+    setCrouch(!player.crouch);
+    if (player.crouch && input.touchDash) { input.touchDash = false; $('btn-dash').classList.remove('on'); }
+    e.preventDefault(); e.stopPropagation();
+  });
   $('btn-dash').addEventListener('pointerdown', (e) => {
+    if (player.crouch) setCrouch(false);
     input.touchDash = !input.touchDash;
     $('btn-dash').classList.toggle('on', input.touchDash);
     e.preventDefault(); e.stopPropagation();
@@ -7043,6 +8271,8 @@ function bindInput() {
   });
   // ボタン
   $('btn-map').addEventListener('click', () => toggleMap());
+  $('btn-view').addEventListener('click', () => { if (state === 'play') cycleView(); });
+  $('btn-lure').addEventListener('pointerdown', (e) => { throwLure(); e.preventDefault(); e.stopPropagation(); });
   $('minimap-wrap').addEventListener('click', () => toggleMap(true));
   $('btn-pause').addEventListener('click', () => pauseGame());
   $('map-close').addEventListener('click', () => toggleMap(false));
@@ -7137,6 +8367,7 @@ function evSelect(f) {
   const ev = player.cab;
   if (!ev || f < 0 || f > 2) return;
   sfxClick();
+  if (ev.service > 0) { toast('点検中です。しばらく動きません', 1.6); return; }
   if (ev.atF === f && ev.state !== 'moving') { evCall(ev, f); return; }
   evCall(ev, f);
   if (ev.state === 'open') ev.timer = Math.min(ev.timer, 0.5);
@@ -7187,6 +8418,15 @@ function drawMinimap() {
   g.imageSmoothingEnabled = true;
   drawClipped(g, img, mx - view / 2, mz - view / 2, view, view, S / view);
   void scale;
+  // ハンターボックス（待機中だけ）
+  if ((player.ride ? player.ride.from : player.f) === HBOX.f) {
+    const k = (S / view) / 0.5;
+    drawHboxOnMap(g, (x, z) => [S / 2 + (x - player.x) * k, S / 2 + (z - player.z) * k], HBOX.r * k);
+  }
+  if ((player.ride ? player.ride.from : player.f) === JAIL.f) {
+    const k = (S / view) / 0.5;
+    drawJailMap(g, (x, z) => [S / 2 + (x - player.x) * k, S / 2 + (z - player.z) * k], (JAIL.r + 1) * k);
+  }
   // 自分
   const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
   const ang = Math.atan2(fz, fx);
@@ -7255,6 +8495,9 @@ function drawBigMap() {
   label('ウエストコート', 98, 58, fs * 0.7, '#8a5a1a');
   label('イースト', 392, 54, fs * 0.7, '#8a5a1a');
   for (const w of wcs) if (w.f === mapFloor) { const [px, pz] = P((w.x0 + w.x1) / 2, (w.zf + w.zb) / 2); g.fillStyle = '#7a4a00'; g.font = `900 ${clamp(sc * 4, 9, 13)}px ${JP_FONT}`; g.fillText('WC', px, pz); }
+  // ハンターボックス（待機中だけ）
+  if (mapFloor === HBOX.f) drawHboxOnMap(g, P, Math.max(8, HBOX.r * sc));
+  if (mapFloor === JAIL.f) drawJailMap(g, P, Math.max(9, (JAIL.r + 1) * sc));
   // 自分
   const pf = player.ride ? player.ride.from : player.f;
   if (pf === mapFloor && state !== 'title') {
@@ -7307,6 +8550,8 @@ function updateHud(dt) {
   const panel = $('ev-panel');
   if (player.cab) {
     panel.classList.remove('hidden');
+    panel.classList.toggle('pc', !isTouch);
+    panel.classList.toggle('service', player.cab.service > 0);
     const ev = player.cab;
     const cur = ev.state === 'moving' ? (ev.y < (LEVEL[0] + LEVEL[1]) / 2 ? 0 : ev.y < (LEVEL[1] + LEVEL[2]) / 2 ? 1 : 2) : ev.atF;
     $('ev-now').textContent = FLOOR_NAMES[cur] + (ev.state === 'moving' ? (ev.targetF > cur || ev.y < LEVEL[ev.targetF] ? ' ▲' : ' ▼') : '');
@@ -7375,9 +8620,46 @@ function sfxChime() {
   [698.5, 880, 1046.5, 1396.9].forEach((f, i) => { tone(f, t + i * 0.42, 1.6, 'sine', 0.12, 0.01); tone(f * 2, t + i * 0.42, 0.8, 'sine', 0.025, 0.01); });
 }
 const CHORDS = [[261.6, 329.6, 392.0, 493.9], [220.0, 261.6, 329.6, 392.0], [174.6, 220.0, 261.6, 329.6], [196.0, 246.9, 293.7, 349.2]];
+// 追跡の曲（150BPMの8分音符ごと：ベース・キック・ハイハット）
+const CHASE_BASS = [55, 55, 65.4, 55, 55, 49, 58.3, 61.7];
+function chaseBeat(k) {
+  const ctx = AU.ctx, t = ctx.currentTime + 0.02, b = AU.beat = ((AU.beat || 0) + 1) % 32;
+  const n = CHASE_BASS[Math.floor(b / 4) % 8];
+  tone(n * (b % 2 ? 2 : 1), t, 0.18, 'sawtooth', 0.035 * k, 0.004);
+  tone(n * 2, t, 0.16, 'square', 0.012 * k, 0.004);
+  if (b % 4 === 0) {
+    // キック
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.12);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.22 * k, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    o.connect(g); g.connect(AU.master); o.start(t); o.stop(t + 0.25);
+  }
+  if (b % 2 === 1 || b % 8 === 6) {
+    // ハイハット
+    const s = ctx.createBufferSource(); s.buffer = AU.noise;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7000;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05 * k, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    s.connect(hp); hp.connect(g); g.connect(AU.master); s.start(t, Math.random()); s.stop(t + 0.06);
+  }
+  if (b % 16 === 12) tone(880, t, 0.35, 'triangle', 0.02 * k, 0.01);
+}
 function updateAudio(dt) {
   if (!AU.ctx || AU.ctx.state !== 'running') return;
+  // 追われている時は追跡の曲に切りかえる（ゆっくり入れかわる）
+  const chase = G.mode === 'tag' && G.phase === 'run' && state === 'play' && G.chasing;
+  AU.chaseK = (AU.chaseK || 0) + ((chase ? 1 : 0) - (AU.chaseK || 0)) * Math.min(1, dt * (chase ? 2.5 : 0.6));
+  if (AU.amb) AU.amb.gain.value = 0.09 * (1 - AU.chaseK * 0.6);
+  if (AU.chaseK > 0.04) {
+    AU.beatT = (AU.beatT || 0) - dt;
+    while (AU.beatT <= 0) { AU.beatT += 0.2; chaseBeat(AU.chaseK); }
+  } else AU.beat = 0;
+  // 放出までのカウント中は、時計の音がきざむ
+  if (G.mode === 'tag' && G.phase === 'count' && state === 'play') {
+    AU.tickT = (AU.tickT || 0) - dt;
+    if (AU.tickT <= 0) { AU.tickT = 1; const t = AU.ctx.currentTime; tone(G.count <= 10 ? 1500 : 1200, t, 0.05, 'square', G.count <= 10 ? 0.035 : 0.02, 0.002); tone(55, t, 0.5, 'sine', 0.05, 0.01); }
+  }
   AU.musicT -= dt;
+  if (AU.musicT <= 0 && AU.chaseK > 0.5) AU.musicT = 0.5;   // 追跡中はおだやかな曲を止める
   if (AU.musicT <= 0) {
     AU.musicT = 3.2;
     const ch = CHORDS[AU.chord++ % CHORDS.length], t = AU.ctx.currentTime + 0.05;
@@ -7402,12 +8684,22 @@ function startGame(mode) {
   $('hud').classList.remove('hidden');
   setTouchUI(isTouch);
   player.f = 0; player.ride = null; player.cab = null; player.vx = 0; player.vz = 0;
-  const [sx, sz] = findFree(0, 190, 35);
-  player.x = sx; player.z = sz; player.y = 0; player.yaw = Math.PI; player.pitch = -0.04;
+  setCrouch(false); player.eye = CONFIG.eyeHeight;
+  G.hbox = false;
+  if (mode === 'tag') {
+    // 鬼ごっこ：ハンターボックス（1Fセンターコート）から遠い所。階もランダム
+    const sp = tagStartSpot();
+    const [sx, sz] = findFree(sp.f, sp.x, sp.z);
+    player.f = sp.f; player.x = sx; player.z = sz; player.y = LEVEL[sp.f];
+    player.yaw = Math.random() * Math.PI * 2; player.pitch = -0.04;
+  } else {
+    const [sx, sz] = findFree(0, 190, 35);
+    player.x = sx; player.z = sz; player.y = 0; player.yaw = Math.PI; player.pitch = -0.04;
+  }
   input.keys.clear(); input.joyX = 0; input.joyY = 0;
   if (input.touchDash) { input.touchDash = false; $('btn-dash').classList.remove('on'); }
   updateInteriors(0, true);
-  crowdScatter(player.x, player.z, 0);
+  crowdScatter(player.x, player.z, player.f);
   // 鬼ごっこの準備（探索モードなら鬼も逃げCPUも出さない）
   gameSetup(mode);
   const tag = mode === 'tag';
@@ -7418,7 +8710,10 @@ function startGame(mode) {
   lastResume = performance.now();
   pcHintTimer = 9;
   $('pc-hint').classList.remove('fade');
+  hideBroadcast();
+  resetScreenFx();
   toast(tag ? `鬼ごっこスタート！ ${fmtTime(G.timeTotal)} 逃げ切ろう` : 'センターコート（1F）からスタート', 2.6);
+  if (tag) broadcast(`ハンターは1Fセンターコートで待機中。${G.countTotal}秒後に放出されます`, 5);
   onResize();
 }
 function pauseGame() {
@@ -7441,6 +8736,12 @@ function backToTitle() {
   state = 'title';
   G.mode = 'explore'; G.phase = 'none';
   hideAgents();
+  setHbox(false);
+  hideBroadcast();
+  resetScreenFx();
+  G.inJail = false; if (G.jailMesh) G.jailMesh.visible = false; $('jail-info').classList.add('hidden');
+  if (G.pickMesh) { G.pick = []; G.lures = []; drawPickups(); }
+  for (const ev of evs) { ev.riders.length = 0; ev.claim = null; ev.service = 0; ev.hold = 0; }
   if (mapOpen) toggleMapForce(false);
   $('danger').style.opacity = '0';
   $('hud').classList.add('hidden');
@@ -7600,6 +8901,7 @@ window.__mall = {
   start: (mode) => startGame(mode),
   game: {
     G, rules, record, NAV, PORTALS, regionsList, requestPath, navNearest, buildNav, gameEnd, playerNavPos, agentBlocked, navLos,
+    oniStartEv, evDoorOut, oniSetState, evCall, evSelect, startEvent, oniSpd, oniVis, throwLure, JAIL, openJail,
     // 確認用：描画せずにAIだけ早送りする（プレイヤーは動かない）
     sim(n, dt) { const t0 = performance.now(); let worst = 0; for (let i = 0; i < n && state === 'play'; i++) { const a = performance.now(); updateElevators(dt); updateGame(dt); worst = Math.max(worst, performance.now() - a); } return { ms: performance.now() - t0, worst }; },
   },

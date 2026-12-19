@@ -930,3 +930,217 @@ a { color: var(--accent-dark); -webkit-touch-callout: none; }
   #rules .set-label { flex-basis: 92px; }
   #rules .set-val.wide { min-width: 62px; font-size: 12px; }
 }
+
+/* ハンター放出までのカウント（残り10秒までは小さく上に） */
+#countdown.small {
+  top: calc(122px + var(--sat));
+  transform: translate(-50%, 0);
+  font-size: 30px;
+  padding: 8px 16px 9px;
+  border-radius: 14px;
+  background: rgba(120, 12, 16, 0.72);
+  border: 2px solid rgba(255, 70, 70, 0.8);
+}
+#countdown.small small { font-size: 12px; margin-bottom: 3px; color: #ffd0d0; }
+
+/* 館内放送 */
+#broadcast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(26% + var(--sab));
+  transform: translate(-50%, 10px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 10px 16px 10px 10px;
+  border-radius: 14px;
+  background: rgba(14, 16, 22, 0.88);
+  border: 2px solid #ffcf3a;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.45;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+#broadcast.show { opacity: 1; transform: translate(-50%, 0); }
+#broadcast .bc-label {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: #ffcf3a;
+  color: #2a1d00;
+  font-size: 12px;
+  font-weight: 900;
+}
+@media (max-width: 560px) {
+  #countdown.small { top: calc(108px + var(--sat)); font-size: 24px; }
+  #broadcast { font-size: 13px; bottom: calc(210px + var(--sab)); }
+}
+@media (max-height: 460px) {
+  #countdown.small { top: calc(58px + var(--sat)); font-size: 22px; }
+  #broadcast { font-size: 13px; bottom: calc(96px + var(--sab)); }
+}
+
+/* エレベーター：スマホでボタンが押せるよう、タッチ操作のエリアより上に出す */
+#act-btn, #ev-panel { z-index: 3; }
+#ev-panel button { position: relative; line-height: 1; }
+#ev-panel .ev-key { display: none; }
+#ev-panel.pc .ev-key {
+  display: block;
+  position: absolute;
+  left: 50%;
+  bottom: -3px;
+  transform: translate(-50%, 100%);
+  font-size: 9px;
+  font-weight: 800;
+  color: #c9ccd4;
+  white-space: nowrap;
+}
+#ev-panel.pc button { margin-bottom: 10px; }
+#ev-panel .ev-hint { display: none; font-size: 10px; font-weight: 700; color: #c9ccd4; text-align: center; line-height: 1.4; }
+#ev-panel.pc .ev-hint { display: block; }
+#ev-panel.service .ev-now { color: #ff5a5a; }
+#ev-panel.service button { opacity: 0.4; }
+
+/* しゃがむボタン（スマホ） */
+#btn-crouch {
+  position: absolute;
+  right: calc(124px + var(--sar));
+  bottom: calc(34px + var(--sab));
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.75);
+  background: rgba(20, 26, 36, 0.55);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 900;
+  pointer-events: auto;
+  touch-action: none;
+}
+#btn-crouch.on { background: rgba(40, 120, 200, 0.88); box-shadow: 0 0 16px rgba(40, 120, 200, 0.7); }
+@media (max-height: 460px) {
+  #btn-crouch { width: 56px; height: 56px; right: calc(104px + var(--sar)); bottom: calc(24px + var(--sab)); }
+}
+/* しゃがみ中は画面の下を少し暗く */
+#hud.crouching #stamina span::after { content: '（しゃがみ中）'; color: #9fd0ff; }
+
+/* 鬼が近い時のチカチカ（照明がゆらぐ） */
+#flicker { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+
+/* 確保の演出 */
+#caught-fx {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0);
+}
+#caught-fx b {
+  font-size: 96px;
+  font-weight: 900;
+  color: #ff2b2b;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 2px #fff, 0 6px 24px rgba(0, 0, 0, 0.7);
+  opacity: 0;
+  transform: scale(2.2);
+}
+#caught-fx.go { animation: caughtFlash 0.5s ease-out forwards; }
+#caught-fx.go b { animation: caughtText 0.45s 0.12s cubic-bezier(0.2, 1.6, 0.4, 1) forwards; }
+@keyframes caughtFlash { 0% { background: rgba(255, 255, 255, 0.85); } 100% { background: rgba(255, 255, 255, 0); } }
+@keyframes caughtText { 0% { opacity: 0; transform: scale(2.2); } 100% { opacity: 1; transform: scale(1); } }
+@media (max-width: 560px) { #caught-fx b { font-size: 64px; } }
+
+/* 停電（まわりが暗くなり、近くしか見えない） */
+#blackout {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 8, 0.25) 0%, rgba(0, 0, 8, 0.72) 38%, rgba(0, 0, 6, 0.94) 75%);
+  transition: opacity 0.25s steps(3, end);
+}
+#blackout.on { opacity: 1; }
+
+/* コインの数 */
+#coin-count {
+  height: 34px;
+  line-height: 34px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: rgba(255, 246, 214, 0.92);
+  color: #5a4300;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+}
+#coin-count b { font-size: 18px; color: #b07d00; font-variant-numeric: tabular-nums; }
+
+/* おとりボタン */
+#btn-lure {
+  position: absolute;
+  right: calc(26px + var(--sar));
+  bottom: calc(132px + var(--sab));
+  z-index: 3;
+  min-width: 76px;
+  height: 46px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: 2px solid #fff;
+  background: rgba(214, 48, 38, 0.9);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 900;
+  pointer-events: auto;
+  touch-action: none;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+}
+#btn-lure b { margin-left: 6px; font-size: 16px; }
+#btn-lure .pc-key { margin-left: 6px; padding: 1px 5px; border-radius: 5px; background: rgba(0, 0, 0, 0.3); font-size: 11px; }
+@media (max-height: 460px) { #btn-lure { bottom: calc(104px + var(--sab)); right: calc(22px + var(--sar)); height: 40px; } }
+#btn-lure.touch .pc-key { display: none; }
+
+/* 牢屋にいる時の表示 */
+#jail-info {
+  position: absolute;
+  left: 50%;
+  top: calc(122px + var(--sat));
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 14px;
+  background: rgba(10, 40, 24, 0.85);
+  border: 2px solid #35e07a;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  text-align: center;
+  white-space: nowrap;
+}
+#jail-info b { font-size: 22px; color: #7dffb0; font-variant-numeric: tabular-nums; }
+#jail-info small { display: block; font-size: 11px; color: #bff7d4; margin-top: 2px; }
+@media (max-width: 560px) { #jail-info { top: calc(108px + var(--sat)); font-size: 13px; } }
+@media (max-height: 460px) { #jail-info { top: calc(58px + var(--sat)); } }
+
+/* 縦長スマホ：追加した表示が重ならないように */
+@media (max-width: 560px) {
+  #game-info { flex-wrap: wrap; max-width: calc(100% - 150px - var(--sar) - var(--sal)); row-gap: 6px; }
+  #countdown.small, #jail-info { top: calc(236px + var(--sat)); }
+  #broadcast { width: calc(100% - 32px); }
+  #bc-text { flex: 1 1 auto; min-width: 0; }
+  #btn-crouch { right: calc(36px + var(--sar)); bottom: calc(128px + var(--sab)); }
+  #btn-lure { bottom: calc(204px + var(--sab)); }
+  #broadcast { bottom: calc(270px + var(--sab)); }
+  #stamina { width: 190px; left: calc(50% - 46px); }
+}
+
+/* 横向きスマホ：コイン表示の行と重ならないよう、放出カウント・牢屋表示・トーストを下げる */
+@media (max-height: 460px) {
+  #countdown.small, #jail-info { top: calc(112px + var(--sat)); }
+  #toast { top: calc(176px + var(--sat)); }
+}

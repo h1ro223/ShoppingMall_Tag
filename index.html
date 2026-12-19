@@ -28,6 +28,9 @@
   <!-- ===== プレイ中のHUD ===== -->
   <div id="hud" class="hidden">
     <div id="danger"></div>
+    <div id="blackout"></div>
+    <div id="flicker"></div>
+    <div id="caught-fx" class="hidden"><b>確保！</b></div>
     <div id="hud-top">
       <div id="floor-badge">1F</div>
       <div id="loc-name">センターコート</div>
@@ -36,33 +39,41 @@
     <div id="game-info" class="hidden">
       <div id="timer">10:00</div>
       <div id="left-count">逃げCPU <b id="left-n">20</b>人</div>
+      <div id="coin-count">コイン <b id="coin-n">0</b>枚</div>
     </div>
     <div id="stamina" class="hidden"><div id="stamina-bar"><div id="stamina-fill"></div></div><span>スタミナ</span></div>
     <div id="countdown" class="hidden"></div>
+    <div id="jail-info" class="hidden">牢屋の中 ／ のこり <b id="jail-t">90</b>秒<small>なかまが緑の輪にさわると出られる</small></div>
+    <!-- 館内放送（ハンター放出などのお知らせ） -->
+    <div id="broadcast" class="hidden"><span class="bc-label">館内放送</span><span id="bc-text"></span></div>
     <div id="oni-dir" class="hidden"><div id="oni-dir-arrow"></div></div>
     <div id="minimap-wrap"><canvas id="minimap" width="300" height="300"></canvas><div id="minimap-n">N</div></div>
     <div id="crosshair"></div>
     <div id="fps" class="hidden">-- fps</div>
     <div id="toast"></div>
     <button id="act-btn" class="hidden" type="button"></button>
+    <button id="btn-lure" class="hidden" type="button">おとり<b id="lure-n">0</b><small class="pc-key">Q</small></button>
     <div id="ev-panel" class="hidden">
       <div class="ev-title">エレベーター</div>
       <div class="ev-now" id="ev-now">1F</div>
-      <button type="button" data-f="2">3F</button>
-      <button type="button" data-f="1">2F</button>
-      <button type="button" data-f="0">1F</button>
+      <button type="button" data-f="2">3F<small class="ev-key">3キー</small></button>
+      <button type="button" data-f="1">2F<small class="ev-key">2キー</small></button>
+      <button type="button" data-f="0">1F<small class="ev-key">1キー</small></button>
+      <div class="ev-hint">数字キー1・2・3で選べます</div>
     </div>
     <div id="touch-ui" class="hidden">
       <div id="joy-zone"></div>
       <div id="look-zone"></div>
       <div id="joy-base" class="hidden"><div id="joy-knob"></div></div>
       <button id="btn-dash" type="button">ダッシュ</button>
+      <button id="btn-crouch" type="button">しゃがむ</button>
     </div>
     <div id="hud-buttons">
       <button id="btn-map" type="button" aria-label="マップ">マップ</button>
+      <button id="btn-view" type="button" aria-label="視点切り替え">視点</button>
       <button id="btn-pause" type="button" aria-label="ポーズ">&#10073;&#10073;</button>
     </div>
-    <div id="pc-hint">クリックで視点操作 ／ WASD移動 ／ Shiftダッシュ ／ Eエレベーターを呼ぶ ／ Mマップ ／ Escポーズ</div>
+    <div id="pc-hint">クリックで視点操作 ／ WASD移動 ／ Shiftダッシュ ／ Eエレベーターを呼ぶ ／ 1・2・3階を選ぶ ／ Cしゃがむ ／ Qおとり ／ F4視点切替 ／ Mマップ ／ Escポーズ</div>
   </div>
 
   <!-- ===== 全体マップ ===== -->
@@ -168,6 +179,8 @@
       <div class="set-row"><div class="set-label">スタミナの量</div><input id="r-stamina" type="range"><span class="set-val wide" id="r-stamina-v"></span></div>
       <div class="set-row"><div class="set-label">スタミナ回復</div><input id="r-staminaRegen" type="range"><span class="set-val wide" id="r-staminaRegen-v"></span></div>
       <div class="set-row"><div class="set-label">制限時間</div><input id="r-timeMin" type="range"><span class="set-val wide" id="r-timeMin-v"></span></div>
+      <div class="set-row"><div class="set-label">ハンター放出まで</div><input id="r-releaseSec" type="range"><span class="set-val wide" id="r-releaseSec-v"></span></div>
+      <div class="set-row"><div class="set-label">追加ハンター</div><input id="r-wave2Min" type="range"><span class="set-val wide" id="r-wave2Min-v"></span></div>
       <p class="set-note" id="rules-note"></p>
       <p class="set-note">歩きは秒速4.0m、ダッシュは秒速7.0mです。逃げCPUや鬼が多いほど重くなります。</p>
       <div class="btn-col">
