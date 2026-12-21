@@ -1202,3 +1202,362 @@ body.cursor-free #crosshair { opacity: 0.35; }
 }
 @media (max-width: 560px) { #reveal-warn { top: calc(300px + var(--sat)); font-size: 12px; } }
 @media (max-height: 460px) { #reveal-warn { top: calc(226px + var(--sat)); font-size: 12px; } }
+
+/* ===== 鬼になって遊ぶボタン（タイトル） ===== */
+.btn-col button.hunter {
+  background: linear-gradient(180deg, #2c313c, #15181f);
+  border-color: #0b0d12;
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(10, 12, 18, 0.35);
+}
+
+/* ===== アイテムのスロット（右下） ===== */
+#item-slots {
+  position: absolute;
+  right: calc(20px + var(--sar));
+  bottom: calc(36px + var(--sab));
+  z-index: 3;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+#item-slots .slot {
+  position: relative;
+  width: 78px;
+  height: 86px;
+  border-radius: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  background: rgba(20, 26, 36, 0.72);
+  color: #fff;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 6px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+}
+#item-slots .slot .ico { width: 36px; height: 36px; display: block; }
+#item-slots .slot .ico svg { width: 100%; height: 100%; display: block; }
+#item-slots .slot .sn {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  font-size: 15px;
+  font-weight: 900;
+  color: #ffe14a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+#item-slots .slot .sname { font-size: 10px; font-weight: 800; margin-top: 2px; white-space: nowrap; max-width: 74px; overflow: hidden; text-overflow: ellipsis; }
+#item-slots .slot .sk {
+  position: absolute;
+  left: 50%;
+  bottom: -18px;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+#item-slots .slot .sk i {
+  display: inline-block;
+  width: 9px;
+  height: 12px;
+  margin-right: 3px;
+  vertical-align: -2px;
+  border: 1.5px solid #fff;
+  border-radius: 5px;
+}
+#item-slots .slot .sk i.mouse-l { background: linear-gradient(90deg, #ffe14a 50%, transparent 50%); background-size: 100% 50%; background-repeat: no-repeat; }
+#item-slots .slot .sk i.mouse-r { background: linear-gradient(270deg, #ffe14a 50%, transparent 50%); background-size: 100% 50%; background-repeat: no-repeat; }
+#item-slots .slot .sk-t {
+  position: absolute;
+  left: 5px;
+  top: 3px;
+  display: none;
+  font-size: 12px;
+  font-weight: 900;
+  color: #c9ccd4;
+}
+#item-slots .slot.empty { opacity: 0.55; }
+#item-slots .slot.empty .ico { opacity: 0.45; }
+#item-slots .slot:active { transform: scale(0.95); }
+#item-slots .slot-hint {
+  position: absolute;
+  right: 0;
+  top: -20px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+}
+#btn-ring {
+  display: none;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  background: rgba(130, 70, 210, 0.85);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  pointer-events: auto;
+  touch-action: none;
+  position: relative;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+}
+#btn-ring b {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 22px;
+  height: 22px;
+  line-height: 22px;
+  padding: 0 4px;
+  border-radius: 11px;
+  background: #ffe14a;
+  color: #3a2a00;
+  font-size: 12px;
+}
+/* スマホ（タッチ操作）の時 */
+#item-slots.touch .slot { width: 58px; height: 64px; padding-top: 4px; border-radius: 14px; }
+#item-slots.touch .slot .ico { width: 30px; height: 30px; }
+#item-slots.touch .slot .sname { font-size: 9px; max-width: 54px; }
+#item-slots.touch .slot .sk, #item-slots.touch .slot-hint { display: none; }
+#item-slots.touch .slot .sk-t { display: block; }
+#item-slots.touch #btn-ring { display: block; }
+#item-slots.touch { right: calc(26px + var(--sar)); bottom: calc(126px + var(--sab)); gap: 8px; flex-direction: row-reverse; }
+@media (max-width: 560px) {
+  #item-slots.touch { right: calc(16px + var(--sar)); bottom: calc(204px + var(--sab)); }
+}
+@media (max-height: 460px) {
+  #item-slots.touch { right: calc(22px + var(--sar)); bottom: calc(100px + var(--sab)); }
+  #item-slots.touch .slot { width: 54px; height: 58px; }
+  #item-slots.touch #btn-ring { width: 56px; height: 56px; }
+}
+/* 鬼になって遊んでいる時は、アイテムとコインを出さない */
+#hud.hunter #item-slots, #hud.hunter #coin-count { display: none !important; }
+
+/* ===== アイテムのリングメニュー ===== */
+#item-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 340px;
+  height: 340px;
+  margin: -170px 0 0 -170px;
+  z-index: 6;
+  pointer-events: none;
+}
+#item-ring .ring-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(16, 20, 28, 0.25) 0%, rgba(16, 20, 28, 0.62) 62%, rgba(16, 20, 28, 0.15) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  animation: ringIn 0.14s ease-out;
+}
+@keyframes ringIn { from { transform: scale(0.85); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+#item-ring .ring-item {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 96px;
+  height: 96px;
+  margin: -48px 0 0 -48px;
+  border-radius: 50%;
+  background: rgba(255, 252, 246, 0.92);
+  border: 3px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  transition: transform 0.1s ease, background 0.1s ease;
+}
+#item-ring .pos-up { transform: translate(0, -118px); }
+#item-ring .pos-right { transform: translate(118px, 0); }
+#item-ring .pos-down { transform: translate(0, 118px); }
+#item-ring .pos-left { transform: translate(-118px, 0); }
+#item-ring .pos-up.sel { transform: translate(0, -118px) scale(1.14); }
+#item-ring .pos-right.sel { transform: translate(118px, 0) scale(1.14); }
+#item-ring .pos-down.sel { transform: translate(0, 118px) scale(1.14); }
+#item-ring .pos-left.sel { transform: translate(-118px, 0) scale(1.14); }
+#item-ring .ring-item.sel { background: #ffe9a8; border-color: #ffcf3a; box-shadow: 0 0 0 4px rgba(255, 207, 58, 0.45), 0 8px 22px rgba(0, 0, 0, 0.4); }
+#item-ring .ring-item.none .ri-ico { opacity: 0.35; filter: grayscale(0.7); }
+#item-ring .ri-ico { width: 40px; height: 40px; display: block; }
+#item-ring .ri-ico svg { width: 100%; height: 100%; display: block; }
+#item-ring .ri-name { font-size: 10px; font-weight: 900; margin-top: 2px; white-space: nowrap; }
+#item-ring .ri-n { font-size: 12px; font-weight: 900; color: var(--accent-dark); font-variant-numeric: tabular-nums; }
+#item-ring .ri-s0, #item-ring .ri-s1 {
+  position: absolute;
+  top: -4px;
+  display: none;
+  width: 22px;
+  height: 22px;
+  line-height: 22px;
+  border-radius: 50%;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff;
+  text-align: center;
+}
+#item-ring .ri-s0 { left: -4px; background: #e2572b; }
+#item-ring .ri-s1 { right: -4px; background: #1d6fd8; }
+#item-ring .ring-item.s0 .ri-s0, #item-ring .ring-item.s1 .ri-s1 { display: block; }
+#item-ring .ring-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 136px;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+#ring-label { font-size: 15px; font-weight: 900; }
+#ring-info { font-size: 10px; font-weight: 700; line-height: 1.4; margin-top: 3px; color: #e6e8ee; min-height: 28px; }
+#item-ring .ring-help { font-size: 10px; font-weight: 800; line-height: 1.5; margin-top: 4px; color: #ffe14a; }
+#item-ring .touch-only { display: none; }
+#item-ring.touch .touch-only { display: block; }
+#item-ring.touch .pc-only { display: none; }
+#ring-target { margin-top: 4px; }
+#ring-target button, #ring-close {
+  height: 28px;
+  padding: 0 8px;
+  margin: 2px;
+  border-radius: 9px;
+  border: 1.5px solid rgba(255, 255, 255, 0.7);
+  background: rgba(20, 26, 36, 0.8);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  pointer-events: auto;
+  touch-action: none;
+}
+#ring-target button.on { background: #e2572b; border-color: #fff; }
+#ring-target button[data-s="1"].on { background: #1d6fd8; }
+#ring-close { margin: 4px auto 0; display: block; }
+#ring-cursor {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: #ffe14a;
+  box-shadow: 0 0 10px rgba(255, 225, 74, 0.9);
+  pointer-events: none;
+}
+#item-ring.touch #ring-cursor { display: none; }
+#item-ring.touch .ring-item { pointer-events: auto; touch-action: none; }
+body.cursor-free #item-ring .ring-item { pointer-events: auto; cursor: pointer; }
+@media (max-height: 460px) {
+  #item-ring { transform: scale(0.78); }
+}
+@media (max-width: 560px) {
+  #item-ring { transform: scale(0.9); }
+}
+/* リングを開いている間は、まん中の照準を消す */
+body.ring-open #crosshair { opacity: 0; }
+
+/* ===== 救出中のゲージ ===== */
+#rescue-bar {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  transform: translateX(-50%);
+  width: 220px;
+  padding: 8px 12px 10px;
+  border-radius: 14px;
+  background: rgba(10, 40, 24, 0.85);
+  border: 2px solid #35e07a;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 900;
+  text-align: center;
+}
+#rescue-bar b { color: #7dffb0; font-variant-numeric: tabular-nums; }
+#rescue-bar .rb-track { margin-top: 6px; height: 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+#rescue-fill { width: 100%; height: 100%; background: linear-gradient(90deg, #35e07a, #b5f04a); transform-origin: left center; transform: scaleX(0); }
+
+/* ===== 煙玉のけむりの中・テレポートの光 ===== */
+#smoke-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(210, 214, 222, 0.55) 0%, rgba(196, 200, 208, 0.85) 70%, rgba(180, 184, 192, 0.95) 100%);
+  transition: opacity 0.3s linear;
+}
+#tele-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(190, 120, 255, 0.75) 45%, rgba(90, 20, 160, 0.4) 100%);
+}
+#tele-fx.on { animation: teleFlash 0.7s ease-out forwards; }
+@keyframes teleFlash { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+/* マップの凡例：アイテム */
+#map-legend i.item { background: #b46bff; border-radius: 50%; box-shadow: 0 0 0 2px #fff; }
+
+/* ===== スマホ横向きのタイトル：2列にして、ボタンまで1画面に収める ===== */
+@media (max-height: 500px) and (orientation: landscape) {
+  #title.screen { align-items: flex-start; padding-top: calc(8px + var(--sat)); padding-bottom: calc(8px + var(--sab)); }
+  #title .title-panel {
+    width: min(860px, 100%);
+    max-height: none;
+    margin: auto 0;
+    padding: 14px 18px 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      "logo btns"
+      "desc btns"
+      "rec  btns"
+      "load btns"
+      "cred cred"
+      "disc disc";
+    column-gap: 20px;
+    align-items: start;
+  }
+  #title .logo { grid-area: logo; margin-bottom: 2px; }
+  #title .logo h1 { font-size: 30px; margin: 2px 0 4px; }
+  #title .logo-sub { font-size: 10px; }
+  #title .logo-ver { font-size: 11px; padding: 2px 10px; }
+  #title .title-desc { grid-area: desc; font-size: 12px; line-height: 1.55; margin: 4px 0 2px; }
+  #title .title-desc small { font-size: 10px; }
+  #title .title-record { grid-area: rec; margin: 2px 0 4px; font-size: 11px; }
+  #title #load-box { grid-area: load; margin: 4px auto 0; }
+  #title .btn-col {
+    grid-area: btns;
+    margin-top: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+    align-self: center;
+  }
+  #title .btn-col button { height: 42px; font-size: 14px; border-radius: 12px; }
+  #title .btn-col #btn-start, #title .btn-col #btn-hunter, #title .btn-col #btn-explore, #title .btn-col #btn-settings { grid-column: 1 / -1; }
+  #title .credit { grid-area: cred; margin-top: 6px; }
+  #title .disclaimer { grid-area: disc; margin-top: 4px; font-size: 9px; }
+}
+/* リング（スマホ）：まん中のボタンを横にならべて、すっきりさせる */
+#item-ring.touch .ring-center { width: 150px; }
+#item-ring.touch #ring-target { display: flex; justify-content: center; gap: 4px; }
+#item-ring.touch #ring-target button { margin: 0; padding: 0 6px; font-size: 10px; height: 26px; }
+#item-ring.touch #ring-close { height: 24px; font-size: 10px; }
+body.ring-open #broadcast { opacity: 0.12; }
+@media (max-height: 460px) {
+  #item-ring { top: 47%; }
+  #item-ring.touch #ring-info { display: none; }
+}

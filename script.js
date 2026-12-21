@@ -5668,7 +5668,7 @@ function renderFrame(dt) {
 const RULES_KEY = 'megaMallTag.rules.v1';
 // 画面で変えられるのは「鬼の人数・逃げCPUの人数・制限時間」だけ
 const RULE_DEFS = {
-  oniCount:     { min: 1,   max: 10,  step: 1,   def: 5 },
+  oniCount:     { min: 1,   max: 30,  step: 1,   def: 5 },   // 鬼になって遊ぶ時は、自分も1人に数える（CPUは最大29体）
   runnerCount:  { min: 0,   max: 30,  step: 1,   def: 20 },
   timeMin:      { min: 3,   max: 20,  step: 1,   def: 10 },
 };
@@ -5697,11 +5697,12 @@ const rules = loadRules();
 // ---- 記録（勝った回数・最長の逃げ時間） ----
 const RECORD_KEY = 'megaMallTag.record.v1';
 function loadRecord() {
-  const r = { plays: 0, wins: 0, best: 0, coins: 0 };
+  // hPlays／hWins／hBest＝鬼になって遊んだ回数・勝った回数・全員確保までの最速秒数
+  const r = { plays: 0, wins: 0, best: 0, coins: 0, hPlays: 0, hWins: 0, hBest: 0 };
   try {
     const o = JSON.parse(localStorage.getItem(RECORD_KEY) || 'null');
     if (o && typeof o === 'object') {
-      for (const k of ['plays', 'wins', 'best', 'coins']) if (typeof o[k] === 'number' && isFinite(o[k]) && o[k] >= 0) r[k] = o[k];
+      for (const k of ['plays', 'wins', 'best', 'coins', 'hPlays', 'hWins', 'hBest']) if (typeof o[k] === 'number' && isFinite(o[k]) && o[k] >= 0) r[k] = o[k];
     }
   } catch (e) { /* 壊れていたら0から */ }
   return r;
@@ -5716,7 +5717,7 @@ const SMART = [null,
   { search: 18, assist: 22, predict: 0.4, react: 0.6,  hear: 10, wc: 0.35 },
   { search: 25, assist: 34, predict: 0.8, react: 0.45, hear: 13, wc: 0.5 },
   { search: 36, assist: 46, predict: 1.1, react: 0.32, hear: 16, wc: 0.65 },
-  { search: 50, assist: 60, predict: 1.4, react: 0.2,  hear: 20, wc: 0.8 },
+  { search: 60, assist: 75, predict: 1.6, react: 0.16, hear: 24, wc: 0.85 },   // 最大（いまはこれに固定）。前より少し賢くした
 ];
 const smartOf = () => SMART[Math.round(clamp(rules.oniSmart, 1, 5))];
 
@@ -6109,7 +6110,8 @@ function makeAgent(kind, f, x, z, i) {
 }
 
 // ---- 見た目（買い物客と同じ人型を使い、鬼はツノと光る目をつける） ----
-const AGENT_MAX = 40, ONI_MAX = 10;
+// 鬼は最大30体（終盤の追加分も入れて32）、逃げCPUは最大30人
+const AGENT_MAX = 64, ONI_MAX = 32;
 const ONI_CLASSIC = false;   // true にすると、むかしの鬼（ツノと光る目）にもどる
 function buildAgentMeshes() {
   if (G.meshes) return;
@@ -6151,6 +6153,11 @@ function buildAgentMeshes() {
     me.frustumCulled = false; me.count = 0; me.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const A = g.attributes, setC = (att, hex) => { _col.setHex(hex); att.setXYZ(0, _col.r, _col.g, _col.b); att.needsUpdate = true; };
     setC(A.iShirt, 0x1fb39a); setC(A.iPants, 0x2d4f86); setC(A.iSkin, 0xeec6a3); setC(A.iHair, 0x3a2a1e);
+    // 鬼になって遊ぶ時は、ハンターと同じ黒スーツにする
+    M.mePaint = (hunter) => {
+      if (hunter) { setC(A.iShirt, 0x17181d); setC(A.iPants, 0x111216); setC(A.iHair, 0x0c0c0e); }
+      else { setC(A.iShirt, 0x1fb39a); setC(A.iPants, 0x2d4f86); setC(A.iHair, 0x3a2a1e); }
+    };
     scene.add(me);
     M.me = me;
     const ms = new THREE.Mesh(crowd.shadow.geometry, crowd.shadow.material);
@@ -6362,7 +6369,11 @@ function releaseHunters(wave) {
   }
   if (!G.oni.some((o) => o.held)) setHbox(false);
   sfxSiren();
-  if (wave === 1) {
+  if (wave === 1 && G.hunter) {
+    // 鬼になって遊ぶ時（プレイヤーもいっしょに放出）
+    broadcast(n > 0 ? `放出！ あなたとハンター${n}体で、逃げCPUを追いかけよう${G.wave2Left > 0 ? `（あとで${G.wave2Left}体追加）` : ''}` : '放出！ 逃げCPUを全員つかまえよう', 4.5);
+    toast('放出！ 逃げCPUをつかまえろ！', 2.4);
+  } else if (wave === 1) {
     broadcast(G.wave2Left > 0 ? `ハンター${n}体を放出しました！ のこり${G.wave2Left}体はあとで放出されます` : `ハンター${n}体を放出しました！`, 4.5);
     toast('ハンター放出！ にげろ！', 2.4);
   } else {
@@ -6514,7 +6525,8 @@ function updateEvents(dt) {
   // 追加ハンターの放出と重ならないようにずらす
   if (!G.event && G.wave2Left > 0 && Math.abs(G.wave2At - el) < 15 && el >= G.eventNext - 1) G.eventNext = G.wave2At + 20;
   if (!G.event && el >= G.eventNext && G.timeLeft > 130) {
-    const pool = EVENT_KINDS.filter((k) => k !== G.lastEvent);
+    // 鬼になって遊ぶ時は「火災報知器（プレイヤーの居場所がバレる）」は起こさない
+    const pool = EVENT_KINDS.filter((k) => k !== G.lastEvent && !(G.hunter && k === 'alarm'));
     startEvent(pool[Math.floor(Math.random() * pool.length)]);
     G.eventNext = el + 100 + Math.random() * 50;
   }
@@ -6550,9 +6562,31 @@ function sfxPowerDown() {
 }
 
 // ---------------------------------------------------------
-// コイン（スコア）とおとり（拾って投げると、鳴っている間ハンターが寄ってくる）
+// コイン（スコア）とアイテム
+//   アイテム：おとり／煙玉／スタミナドリンク／テレポーター（種類ごとに最大2個まで持てる）
+//   マップのランダムな所に落ちていて、拾われると60〜90秒後に別の所へ出てくる
+//   PC：Tab を押している間リングメニュー → 左クリック＝スロット1・右クリック＝スロット2 にセット
+//       ふだんは 左クリック＝スロット1・右クリック＝スロット2 を使う
+//   スマホ：「アイテム」ボタンでリングを開いてセット、スロットをタップで使う
+//   逃げCPUも 煙玉・ドリンク・テレポーター を拾って、危ない時に使う
 // ---------------------------------------------------------
-const COIN_N = 45, LURE_N = 8, LURE_MAX = 2, LURE_SEC = 9;
+const COIN_N = 45, LURE_SEC = 9, ITEM_MAX = 2;
+const ITEM_KINDS = ['lure', 'smoke', 'drink', 'tele'];
+const ITEM_DEF = {
+  lure:  { name: 'おとり',           n: 9,  color: 0xff4a3a, css: '#ff4a3a', info: '投げると鳴って、ハンターを引きつける' },
+  smoke: { name: '煙玉',             n: 9,  color: 0xb8bec8, css: '#c4c8d0', info: 'けむりで、ハンターの視界を約8秒さえぎる' },
+  drink: { name: 'スタミナドリンク', n: 10, color: 0x3d8bff, css: '#3d8bff', info: 'スタミナがすぐに満タンになる' },
+  tele:  { name: 'テレポーター',     n: 8,  color: 0xb46bff, css: '#b46bff', info: 'ランダムな場所へワープ（鬼の前に出ることも…）' },
+};
+const LURE_N = ITEM_DEF.lure.n;
+const SMOKE_SEC = 8, SMOKE_R = 4.6, SMOKE_MAX = 6, SMOKE_PUFF = 16, TELE_MIN = 10;
+// リングとスロットに出すアイコン
+const ITEM_ICON = {
+  lure: '<svg viewBox="0 0 32 32"><rect x="8" y="9" width="16" height="17" rx="3" fill="#ff4a3a"/><rect x="8" y="15" width="16" height="3" fill="#ffd23f"/><circle cx="16" cy="6" r="2.4" fill="#fff"/><path d="M4 8q-2 4 0 8M28 8q2 4 0 8" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg>',
+  smoke: '<svg viewBox="0 0 32 32"><circle cx="15" cy="19" r="9" fill="#6a707c"/><circle cx="12" cy="16" r="3" fill="#9aa1ad"/><path d="M20 11q3-4 7-3" stroke="#ffb03a" stroke-width="2.4" fill="none" stroke-linecap="round"/><circle cx="27" cy="7" r="2" fill="#ffd23f"/></svg>',
+  drink: '<svg viewBox="0 0 32 32"><rect x="10" y="5" width="12" height="23" rx="3" fill="#3d8bff"/><rect x="10" y="5" width="12" height="4" rx="2" fill="#c8d6ea"/><path d="M17 12l-4 7h4l-2 6 6-8h-4l2-5z" fill="#ffe14a"/></svg>',
+  tele: '<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="none" stroke="#b46bff" stroke-width="4"/><circle cx="16" cy="16" r="5" fill="#e8d4ff"/><path d="M16 2v5M16 25v5M2 16h5M25 16h5" stroke="#e8d4ff" stroke-width="2" stroke-linecap="round"/></svg>',
+};
 function pickSpot() {
   for (let t = 0; t < 60; t++) {
     const f = Math.floor(Math.random() * 3);
@@ -6569,31 +6603,154 @@ function buildPickupMeshes() {
   if (G.pickMesh) return;
   const coinG = new THREE.CylinderGeometry(0.17, 0.17, 0.045, 18); coinG.rotateX(Math.PI / 2);
   const coinM = new THREE.MeshStandardMaterial({ color: 0xffc928, emissive: 0x6a4a00, roughness: 0.3, metalness: 0.85 });
-  const lureG = new THREE.BoxGeometry(0.26, 0.2, 0.14);
-  const lureM = new THREE.MeshStandardMaterial({ color: 0xe8352b, emissive: 0x3a0806, roughness: 0.45, metalness: 0.2 });
-  const coin = new THREE.InstancedMesh(coinG, coinM, COIN_N), lure = new THREE.InstancedMesh(lureG, lureM, LURE_N + 6);
-  for (const m of [coin, lure]) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
-  G.pickMesh = { coin, lure };
+  // アイテムの形（おとり＝赤い防犯ブザー／煙玉＝黒っぽい玉／ドリンク＝青い缶／テレポーター＝むらさきに光る輪）
+  const geo = {
+    lure: new THREE.BoxGeometry(0.26, 0.2, 0.14),
+    smoke: new THREE.SphereGeometry(0.15, 16, 12),
+    drink: new THREE.CylinderGeometry(0.085, 0.085, 0.27, 18),
+    tele: new THREE.TorusGeometry(0.15, 0.042, 10, 30),
+  };
+  const mat = {
+    lure: new THREE.MeshStandardMaterial({ color: 0xe8352b, emissive: 0x5a0c08, roughness: 0.45, metalness: 0.2 }),
+    smoke: new THREE.MeshStandardMaterial({ color: 0x5c6370, emissive: 0x1a1c22, roughness: 0.7, metalness: 0.1 }),
+    drink: new THREE.MeshStandardMaterial({ color: 0x2a7bff, emissive: 0x0b2f7a, roughness: 0.25, metalness: 0.7 }),
+    tele: new THREE.MeshStandardMaterial({ color: 0xc27bff, emissive: 0x7a22d8, roughness: 0.3, metalness: 0.4 }),
+  };
+  const cap = { lure: LURE_N + 8, smoke: ITEM_DEF.smoke.n + 2, drink: ITEM_DEF.drink.n + 2, tele: ITEM_DEF.tele.n + 2 };
+  const M = { coin: new THREE.InstancedMesh(coinG, coinM, COIN_N) };
+  for (const k of ITEM_KINDS) M[k] = new THREE.InstancedMesh(geo[k], mat[k], cap[k]);
+  // 足もとの光る輪と、ふわっと立つ光の柱（アイテムの種類ごとの色）
+  const NI = 64;
+  const ringG = new THREE.RingGeometry(0.3, 0.5, 32); ringG.rotateX(-Math.PI / 2);
+  M.ring = new THREE.InstancedMesh(ringG, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }), NI);
+  const beamG = new THREE.CylinderGeometry(0.2, 0.3, 1.7, 16, 1, true); beamG.translate(0, 0.85, 0);
+  M.beam = new THREE.InstancedMesh(beamG, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.15, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), NI);
+  M.ring.renderOrder = 2; M.beam.renderOrder = 3;
+  // 煙玉のけむり（もこもこした玉をたくさん重ねる）
+  M.puff = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshStandardMaterial({ color: 0xd6d9de, emissive: 0x4a4d54, roughness: 1, metalness: 0, transparent: true, opacity: 0.66, depthWrite: false }), SMOKE_MAX * SMOKE_PUFF);
+  M.puff.renderOrder = 4;
+  for (const m of Object.values(M)) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
+  for (const m of [M.ring, M.beam]) { for (let i = 0; i < NI; i++) m.setColorAt(i, _col.setHex(0xffffff)); m.instanceColor.setUsage(THREE.DynamicDrawUsage); }
+  G.pickMesh = M;
 }
 function pickupsSetup(on) {
   buildPickupMeshes();
-  G.pick = []; G.lures = []; G.coins = 0; G.lureHave = 0;
+  G.pick = []; G.lures = []; G.smokes = []; G.coins = 0;
+  G.inv = { lure: 0, smoke: 0, drink: 0, tele: 0 }; G.slots = [null, null]; G.itemsUsed = 0; G.cpuPickT = 0;
   if (on) {
     for (let i = 0; i < COIN_N; i++) { const p = pickSpot(); if (p) G.pick.push({ kind: 'coin', ...p, alive: true, t: 0, ph: Math.random() * 6 }); }
-    for (let i = 0; i < LURE_N; i++) { const p = pickSpot(); if (p) G.pick.push({ kind: 'lure', ...p, alive: true, t: 0, ph: Math.random() * 6 }); }
+    for (const k of ITEM_KINDS) for (let i = 0; i < ITEM_DEF[k].n; i++) { const p = pickSpot(); if (p) G.pick.push({ kind: k, ...p, alive: true, t: 0, ph: Math.random() * 6 }); }
   }
+  closeRing(true);
   updateItemHud();
   drawPickups();
 }
 function updateItemHud() {
   $('coin-n').textContent = G.coins || 0;
-  $('lure-n').textContent = G.lureHave || 0;
-  $('btn-lure').classList.toggle('hidden', !(G.lureHave > 0) || G.mode !== 'tag');
-  $('btn-lure').classList.toggle('touch', isTouch);
+  const show = G.mode === 'tag' && !G.hunter;
+  const slots = $('item-slots');
+  slots.classList.toggle('hidden', !show);
+  slots.classList.toggle('touch', isTouch);
+  $('item-ring').classList.toggle('touch', isTouch);
+  const inv = G.inv || { lure: 0, smoke: 0, drink: 0, tele: 0 }, sl = G.slots || [null, null];
+  for (let i = 0; i < 2; i++) {
+    const k = sl[i], el = $('slot-' + i), n = k ? inv[k] : 0;
+    const ico = el.querySelector('.ico');
+    if (ico.dataset.k !== String(k)) { ico.dataset.k = String(k); ico.innerHTML = k ? ITEM_ICON[k] : ''; }
+    el.querySelector('.sn').textContent = k ? n : '';
+    el.querySelector('.sname').textContent = k ? ITEM_DEF[k].name : 'からっぽ';
+    el.classList.toggle('empty', !k || n <= 0);
+  }
+  for (const el of document.querySelectorAll('#item-ring .ring-item')) {
+    const k = el.dataset.k, n = inv[k] || 0;
+    el.querySelector('.ri-n').textContent = `${n}/${ITEM_MAX}`;
+    el.classList.toggle('none', !(n > 0));
+    el.classList.toggle('s0', sl[0] === k);
+    el.classList.toggle('s1', sl[1] === k);
+  }
+  const tot = ITEM_KINDS.reduce((s, k) => s + (inv[k] || 0), 0);
+  $('btn-ring-n').textContent = tot;
+}
+
+// ---- リングメニュー（Tab を押している間／スマホは「アイテム」ボタン） ----
+const ring = { open: false, vx: 0, vy: 0, sel: null, target: 0 };
+// 右・下・左・上の順（リングの並び）
+const RING_DIR = ['smoke', 'drink', 'tele', 'lure'];
+function buildItemUI() {
+  for (const el of document.querySelectorAll('#item-ring .ring-item')) {
+    const k = el.dataset.k;
+    el.querySelector('.ri-ico').innerHTML = ITEM_ICON[k];
+    el.querySelector('.ri-name').textContent = ITEM_DEF[k].name;
+  }
+}
+function openRing() {
+  if (state !== 'play' || G.mode !== 'tag' || G.hunter || mapOpen || ring.open) return;
+  ring.open = true; ring.vx = 0; ring.vy = 0; ring.sel = null;
+  $('item-ring').classList.remove('hidden');
+  document.body.classList.add('ring-open');
+  updateItemHud();
+  updateRingSel();
+}
+function closeRing(silent) {
+  if (!ring.open && silent) { const el = $('item-ring'); if (el) el.classList.add('hidden'); return; }
+  ring.open = false;
+  const el = $('item-ring'); if (el) el.classList.add('hidden');
+  document.body.classList.remove('ring-open');
+}
+function toggleRing() { if (ring.open) closeRing(); else openRing(); }
+// マウスを動かした方向のアイテムを選ぶ
+function ringMove(dx, dy) {
+  ring.vx += dx; ring.vy += dy;
+  const l = Math.hypot(ring.vx, ring.vy), max = 110;
+  if (l > max) { ring.vx = (ring.vx / l) * max; ring.vy = (ring.vy / l) * max; }
+  if (Math.hypot(ring.vx, ring.vy) > 26) {
+    const idx = ((Math.round(Math.atan2(ring.vy, ring.vx) / (Math.PI / 2)) % 4) + 4) % 4;
+    ring.sel = RING_DIR[idx];
+  }
+  updateRingSel();
+}
+function updateRingSel() {
+  const cur = $('ring-cursor');
+  if (cur) cur.style.transform = `translate(${ring.vx * 0.55}px, ${ring.vy * 0.55}px)`;
+  for (const el of document.querySelectorAll('#item-ring .ring-item')) el.classList.toggle('sel', el.dataset.k === ring.sel);
+  const k = ring.sel;
+  $('ring-label').textContent = k ? ITEM_DEF[k].name : 'アイテム';
+  $('ring-info').textContent = k ? ITEM_DEF[k].info : (isTouch ? 'セット先をえらんで、アイテムをタップ' : 'マウスを動かしてえらぶ');
+  for (const b of document.querySelectorAll('#ring-target button')) b.classList.toggle('on', parseInt(b.dataset.s, 10) === ring.target);
+}
+// アイテムをスロットにセットする（もう片方のスロットにあったら入れかえる）
+function assignSlot(k, i) {
+  if (!k || !G.slots || ITEM_KINDS.indexOf(k) < 0) return;
+  const o = 1 - i;
+  if (G.slots[o] === k) G.slots[o] = G.slots[i];
+  G.slots[i] = k;
+  ring.sel = k;
+  sfxClick();
+  toast(`スロット${i + 1}：${ITEM_DEF[k].name}${G.inv[k] > 0 ? '' : '（まだ持っていない）'}`, 1.4);
+  updateItemHud(); updateRingSel();
+}
+function useSlot(i) {
+  if (G.mode !== 'tag' || G.hunter || state !== 'play' || !G.slots) return;
+  const k = G.slots[i];
+  if (!k) { toast(isTouch ? 'スロットがからっぽ（「アイテム」でセット）' : 'スロットがからっぽ（Tabでセット）', 1.6); return; }
+  if (!(G.inv[k] > 0)) { toast(`${ITEM_DEF[k].name}を持っていない`, 1.4); return; }
+  useItem(k);
+}
+function useItem(k) {
+  if (G.mode !== 'tag' || G.hunter || state !== 'play' || !G.inv || !(G.inv[k] > 0) || G.phase === 'over') return false;
+  if (G.inJail) { toast('牢屋の中では使えない', 1.4); return false; }
+  if (k === 'lure') return throwLure();
+  if ((k === 'smoke' || k === 'tele') && (player.ride || player.cab)) { toast('エスカレーター・エレベーターでは使えない', 1.6); return false; }
+  let ok = false;
+  if (k === 'smoke') { dropSmoke(player.f, player.x, player.z, player); toast('煙玉！ けむりの中はハンターから見えない', 1.8); ok = true; }
+  else if (k === 'drink') { G.stamina = G.staminaMax; G.tired = false; sfxDrink(); toast('スタミナ満タン！', 1.4); ok = true; }
+  else if (k === 'tele') ok = teleportPlayer();
+  if (ok) { G.inv[k]--; G.itemsUsed = (G.itemsUsed || 0) + 1; updateItemHud(); }
+  return ok;
 }
 // おとりを投げる（向いている方へ最大9m。壁があればその手前に落ちる）
 function throwLure() {
-  if (G.mode !== 'tag' || !(G.lureHave > 0) || state !== 'play' || player.ride || player.cab) return;
+  if (G.mode !== 'tag' || G.hunter || !G.inv || !(G.inv.lure > 0) || state !== 'play' || player.ride || player.cab) return false;
   const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
   let x = player.x, z = player.z;
   for (let t = 0.5; t <= 9; t += 0.25) {
@@ -6601,29 +6758,154 @@ function throwLure() {
     if (cellCode(player.f, nx, nz) !== C_WALK) break;
     x = nx; z = nz;
   }
-  G.lureHave--;
+  G.inv.lure--; G.itemsUsed = (G.itemsUsed || 0) + 1;
   G.lures.push({ f: player.f, x, z, t: LURE_SEC, ringT: 0 });
   updateItemHud();
   toast('おとりを投げた！', 1.4);
   sfxClick();
+  return true;
 }
+
+// ---- 煙玉 ----
+function dropSmoke(f, x, z, by) {
+  if (!G.smokes) G.smokes = [];
+  const puffs = [];
+  for (let i = 0; i < SMOKE_PUFF; i++) puffs.push({ a: Math.random() * Math.PI * 2, r: Math.sqrt(Math.random()) * SMOKE_R * 0.72, h: 0.25 + Math.random() * 1.9, sz: 0.95 + Math.random() * 0.75, sp: (Math.random() - 0.5) * 0.6, ph: Math.random() * 6 });
+  G.smokes.push({ f, x, z, r: SMOKE_R, t: SMOKE_SEC, age: 0, puffs });
+  while (G.smokes.length > SMOKE_MAX) G.smokes.shift();
+  const d = Math.hypot(x - player.x, z - player.z) + (f !== playerSightFloor() ? 30 : 0);
+  if (d < 40) sfxSmoke(1 - d / 40);
+  // 賢いハンターは、近くでけむりが上がったら調べに来る（追いかけている最中は除く）
+  for (const o of G.oni) {
+    if (!o.alive || o.held || o.ride || o.cab || o.f !== f) continue;
+    if (o.state === 'chase' || o.state === 'evuse' || o.state === 'elev' || o.state === 'ambush' || o.state === 'jailguard') continue;
+    if (Math.hypot(o.x - x, o.z - z) > 26) continue;
+    oniSetState(o, 'listen'); o.goal = { f, x, z }; o.path = null;
+    requestPath(o, f, x, z, 1);
+  }
+  if (G.hunter && by !== player && d < 35) toast('逃げCPUが煙玉を使った！', 1.6);
+}
+// けむりの広がり（0〜1。出たばかりは小さく、消える前に小さくなる）
+const smokeGrow = (s) => clamp(s.age / 0.8, 0.35, 1) * (s.t < 1.2 ? Math.max(0.2, s.t / 1.2) : 1);
+// 2点を結ぶ線が、けむりを通るか（ハンターの視線をさえぎる）
+function smokeBlocks(f, x0, z0, x1, z1) {
+  const L = G.smokes;
+  if (!L || !L.length) return false;
+  for (const s of L) {
+    if (s.f !== f) continue;
+    const r = s.r * smokeGrow(s);
+    const dx = x1 - x0, dz = z1 - z0, l2 = dx * dx + dz * dz;
+    const t = l2 > 1e-6 ? clamp(((s.x - x0) * dx + (s.z - z0) * dz) / l2, 0, 1) : 0;
+    const px = x0 + dx * t - s.x, pz = z0 + dz * t - s.z;
+    if (px * px + pz * pz < r * r) return true;
+  }
+  return false;
+}
+function inSmoke(f, x, z) {
+  const L = G.smokes;
+  if (!L || !L.length) return 0;
+  let k = 0;
+  for (const s of L) {
+    if (s.f !== f) continue;
+    const r = s.r * smokeGrow(s), d = Math.hypot(x - s.x, z - s.z);
+    if (d < r) k = Math.max(k, clamp((r - d) / 1.5, 0, 1) * Math.min(1, s.t / 1.2));
+  }
+  return k;
+}
+
+// ---- テレポーター（本当にランダムな場所へ。使った所から10m以内には出ない） ----
+function randomTeleSpot(f0, x0, z0, isPlayer) {
+  for (let t = 0; t < 300; t++) {
+    const f = Math.floor(Math.random() * 3);
+    const shop = Math.random() < 0.35 && crowd.shopSpots[f].length;
+    const l = shop ? crowd.shopSpots[f] : crowd.spots[f];
+    if (!l.length) continue;
+    const s = l[Math.floor(Math.random() * l.length)];
+    const x = s[0] + (Math.random() - 0.5) * 1.5, z = s[1] + (Math.random() - 0.5) * 1.5;
+    if (!spotOk(f, x, z)) continue;
+    if (f === f0 && Math.hypot(x - x0, z - z0) < TELE_MIN) continue;
+    if (f === HBOX.f && Math.hypot(x - HBOX.cx, z - HBOX.cz) < HBOX.r + 1.5) continue;
+    if (f === JAIL.f && Math.hypot(x - JAIL.cx, z - JAIL.cz) < JAIL.r + 1.5) continue;
+    if (isPlayer ? blockedAt(f, x, z, CONFIG.playerRadius + 0.05) : agentBlocked(f, x, z, AGENT_R + 0.05)) continue;
+    return { f, x, z };
+  }
+  return null;
+}
+function teleportPlayer() {
+  const sp = randomTeleSpot(player.f, player.x, player.z, true);
+  if (!sp) { toast('テレポートできなかった…', 1.4); return false; }
+  player.f = sp.f; player.x = sp.x; player.z = sp.z; player.y = LEVEL[sp.f] + floorOff(sp.f, sp.x, sp.z);
+  player.vx = 0; player.vz = 0; player.ride = null; player.cab = null; player.falling = false;
+  setCrouch(false);
+  updateInteriors(0, true);
+  crowdScatter(player.x, player.z, player.f);
+  // 追っていたハンターは、いったん見失う（もとの場所を探しに行く）
+  for (const o of G.oni) if (o.state === 'chase' && o.tgtPlayer) { o.seeing = false; o.lostReq = false; o.lostT = 0; }
+  const fx = $('tele-fx'); fx.classList.remove('on'); void fx.offsetWidth; fx.classList.add('on');
+  sfxTele(1);
+  toast(`テレポート！ ${FLOOR_NAMES[sp.f]}のどこかへ…`, 2);
+  return true;
+}
+function teleportAgent(a) {
+  const sp = randomTeleSpot(a.f, a.x, a.z, false);
+  if (!sp) return false;
+  const near = a.f === playerSightFloor() && Math.hypot(a.x - player.x, a.z - player.z) < 35;
+  if (a.pathReq) a.pathReq.cancel = true;
+  a.pathReq = null; a.path = null; a.ride = null;
+  a.f = sp.f; a.x = sp.x; a.z = sp.z; a.y = LEVEL[sp.f] + floorOff(sp.f, sp.x, sp.z); a.vx = 0; a.vz = 0;
+  a.lastX = a.x; a.lastZ = a.z; a.stuckT = 0;
+  a.state = 'wander'; a.stateT = 0;
+  for (const o of G.oni) if (o.state === 'chase' && o.tgt === a) { o.seeing = false; o.lostReq = false; }
+  if (near) { sfxTele(0.5); if (G.hunter) toast('逃げCPUがテレポートで消えた！', 1.6); }
+  return true;
+}
+// 逃げCPUがアイテムを使う（危ない時だけ）
+function runnerUseItem(a, o) {
+  if (G.phase !== 'run' || a.ride || !a.inv) return;
+  const iv = a.inv, d = Math.hypot(o.x - a.x, o.z - a.z);
+  if (iv.drink && a.st < a.pers.stMax * 0.25 && d < 14) { iv.drink = 0; a.st = a.pers.stMax; return; }
+  if (iv.tele && d < 2.4 && Math.random() < 0.7) { iv.tele = 0; teleportAgent(a); return; }
+  if (iv.smoke && d < 7 && d > 1.2 && Math.random() < 0.5) { iv.smoke = 0; dropSmoke(a.f, a.x, a.z, a); }
+}
+
 function updatePickups(dt) {
   if (G.mode !== 'tag' || !G.pick) return;
   const pf = player.ride ? -1 : player.f;
+  const canPick = !G.hunter && !G.inJail;
+  G.cpuPickT -= dt;
+  const cpu = G.cpuPickT <= 0 && G.phase !== 'over';
+  if (cpu) G.cpuPickT = 0.2;
   for (const p of G.pick) {
     if (!p.alive) {
       p.t -= dt;
       if (p.t <= 0) { const s = pickSpot(); if (s) { p.f = s.f; p.x = s.x; p.z = s.z; p.alive = true; } else p.t = 10; }
       continue;
     }
+    // 逃げCPUが拾う（煙玉・ドリンク・テレポーター。種類ごとに1個まで）
+    if (cpu && p.kind !== 'coin' && p.kind !== 'lure') {
+      for (const r of G.runners) {
+        if (!r.alive || r.ride || r.f !== p.f) continue;
+        if (Math.abs(r.x - p.x) > 0.9 || Math.abs(r.z - p.z) > 0.9) continue;
+        if (!r.inv) r.inv = {};
+        if (r.inv[p.kind]) continue;
+        r.inv[p.kind] = 1; p.alive = false; p.t = 60 + Math.random() * 30;
+        break;
+      }
+      if (!p.alive) continue;
+    }
+    if (!canPick) continue;
     if (p.f !== pf || Math.abs(p.x - player.x) > 1 || Math.abs(p.z - player.z) > 1) continue;
     if (Math.hypot(p.x - player.x, p.z - player.z) > 0.85) continue;
     if (p.kind === 'coin') {
       p.alive = false; p.t = 45; G.coins++; sfxCoin();
     } else {
-      if (G.lureHave >= LURE_MAX) continue;
-      p.alive = false; p.t = 60; G.lureHave++; sfxCoin(true);
-      toast(isTouch ? 'おとりを拾った！ 「おとり」ボタンで投げる' : 'おとりを拾った！ Qキーで投げる', 2.2);
+      if (G.inv[p.kind] >= ITEM_MAX) continue;
+      p.alive = false; p.t = 60 + Math.random() * 30; G.inv[p.kind]++; sfxCoin(true);
+      // あいているスロットに自動でセット
+      if (G.slots.indexOf(p.kind) < 0) { const e = G.slots.indexOf(null); if (e >= 0) G.slots[e] = p.kind; }
+      const si = G.slots.indexOf(p.kind);
+      const how = si >= 0 ? (isTouch ? `スロット${si + 1}をタップで使う` : `${si === 0 ? '左' : '右'}クリックで使う`) : (isTouch ? '「アイテム」でスロットにセット' : 'Tabでスロットにセット');
+      toast(`${ITEM_DEF[p.kind].name}を拾った！ ${how}`, 2.4);
     }
     updateItemHud();
   }
@@ -6638,29 +6920,108 @@ function updatePickups(dt) {
     }
     if (L.t <= 0) G.lures.splice(i, 1);
   }
+  // けむり
+  if (G.smokes) for (let i = G.smokes.length - 1; i >= 0; i--) {
+    const s = G.smokes[i];
+    s.t -= dt; s.age += dt;
+    if (s.t <= 0) G.smokes.splice(i, 1);
+  }
   drawPickups();
 }
 function drawPickups() {
   const M = G.pickMesh;
   if (!M) return;
-  let nc = 0, nl = 0;
+  const cnt = { coin: 0, lure: 0, smoke: 0, drink: 0, tele: 0 };
+  let ng = 0, np = 0;
   const t = G.t || 0;
+  const put = (k) => { const m = M[k]; if (cnt[k] < m.instanceMatrix.count) m.setMatrixAt(cnt[k]++, _ao.matrix); };
   if (G.mode === 'tag' && G.pick) {
     for (const p of G.pick) {
       if (!p.alive) continue;
-      const y = LEVEL[p.f] + floorOff(p.f, p.x, p.z) + 0.55 + Math.sin(t * 2 + p.ph) * 0.06;
-      _ao.position.set(p.x, y, p.z); _ao.rotation.set(0, t * 2.2 + p.ph, 0); _ao.scale.setScalar(1); _ao.updateMatrix();
-      if (p.kind === 'coin') { if (nc < COIN_N) M.coin.setMatrixAt(nc++, _ao.matrix); }
-      else if (nl < M.lure.instanceMatrix.count) M.lure.setMatrixAt(nl++, _ao.matrix);
+      const y0 = LEVEL[p.f] + floorOff(p.f, p.x, p.z);
+      if (p.kind === 'coin') {
+        _ao.position.set(p.x, y0 + 0.55 + Math.sin(t * 2 + p.ph) * 0.06, p.z); _ao.rotation.set(0, t * 2.2 + p.ph, 0); _ao.scale.setScalar(1); _ao.updateMatrix();
+        put('coin');
+        continue;
+      }
+      // アイテムは少し高い所で、ふわふわ浮いてくるくる回る
+      const y = y0 + 0.8 + Math.sin(t * 2.2 + p.ph) * 0.09, sp = t * 1.8 + p.ph;
+      _ao.position.set(p.x, y, p.z);
+      if (p.kind === 'drink') _ao.rotation.set(0.25, sp, 0); else _ao.rotation.set(0, sp, 0);
+      _ao.scale.setScalar(1.15); _ao.updateMatrix();
+      put(p.kind);
+      // 足もとの光る輪と光の柱
+      if (ng < M.ring.instanceMatrix.count) {
+        const pul = 1 + Math.sin(t * 3 + p.ph) * 0.14;
+        _ao.position.set(p.x, y0 + 0.03, p.z); _ao.rotation.set(0, 0, 0); _ao.scale.set(pul, 1, pul); _ao.updateMatrix();
+        M.ring.setMatrixAt(ng, _ao.matrix);
+        _ao.scale.set(1, 1, 1); _ao.updateMatrix();
+        M.beam.setMatrixAt(ng, _ao.matrix);
+        _col.setHex(ITEM_DEF[p.kind].color); M.ring.setColorAt(ng, _col); M.beam.setColorAt(ng, _col);
+        ng++;
+      }
     }
     for (const L of G.lures) {
       // 鳴っているおとりは、床の上でぶるぶるふるえる
       _ao.position.set(L.x + (Math.random() - 0.5) * 0.03, LEVEL[L.f] + floorOff(L.f, L.x, L.z) + 0.1, L.z + (Math.random() - 0.5) * 0.03); _ao.rotation.set(0, Math.random() * 0.3, (Math.random() - 0.5) * 0.2); _ao.scale.setScalar(1); _ao.updateMatrix();
-      if (nl < M.lure.instanceMatrix.count) M.lure.setMatrixAt(nl++, _ao.matrix);
+      put('lure');
+    }
+    // けむり（ゆっくり回りながら広がって、最後は小さくなって消える）
+    if (G.smokes) for (const s of G.smokes) {
+      const g = smokeGrow(s), yb = LEVEL[s.f] + floorOff(s.f, s.x, s.z);
+      for (const q of s.puffs) {
+        if (np >= M.puff.instanceMatrix.count) break;
+        const a = q.a + s.age * q.sp;
+        _ao.position.set(s.x + Math.cos(a) * q.r * g, yb + q.h * (0.5 + g * 0.5) + Math.sin(s.age * 0.8 + q.ph) * 0.08, s.z + Math.sin(a) * q.r * g);
+        _ao.rotation.set(q.ph, s.age * 0.3 + q.ph, 0);
+        _ao.scale.setScalar(q.sz * g * (1 + Math.sin(s.age * 1.3 + q.ph) * 0.08)); _ao.updateMatrix();
+        M.puff.setMatrixAt(np++, _ao.matrix);
+      }
     }
   }
-  M.coin.count = nc; M.lure.count = nl;
-  M.coin.instanceMatrix.needsUpdate = true; M.lure.instanceMatrix.needsUpdate = true;
+  for (const k of ['coin', ...ITEM_KINDS]) { M[k].count = cnt[k]; M[k].instanceMatrix.needsUpdate = true; }
+  M.ring.count = ng; M.beam.count = ng; M.puff.count = np;
+  for (const m of [M.ring, M.beam, M.puff]) m.instanceMatrix.needsUpdate = true;
+  if (ng) { M.ring.instanceColor.needsUpdate = true; M.beam.instanceColor.needsUpdate = true; }
+}
+// ミニマップ・全体マップに落ちているアイテムを描く
+function drawItemsOnMap(g, P, floor, rad, S) {
+  if (G.mode !== 'tag' || !G.pick) return;
+  g.save();
+  g.lineWidth = 1.5; g.strokeStyle = '#fff';
+  for (const p of G.pick) {
+    if (!p.alive || p.kind === 'coin' || p.f !== floor) continue;
+    const [px, pz] = P(p.x, p.z);
+    if (S && (px < -6 || pz < -6 || px > S + 6 || pz > S + 6)) continue;
+    g.fillStyle = ITEM_DEF[p.kind].css;
+    g.beginPath(); g.arc(px, pz, rad, 0, Math.PI * 2); g.fill(); g.stroke();
+  }
+  g.restore();
+}
+function sfxSmoke(vol) {
+  if (!auOk() || vol <= 0) return;
+  const ctx = AU.ctx, t = ctx.currentTime;
+  const s = ctx.createBufferSource(); s.buffer = AU.noise;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(300, t + 1.4);
+  const g = ctx.createGain(), v = 0.05 + vol * 0.25;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+  s.connect(lp); lp.connect(g); g.connect(AU.master);
+  s.start(t, Math.random()); s.stop(t + 1.6);
+  tone(180, t, 0.25, 'triangle', 0.04 * vol + 0.01);
+}
+function sfxDrink() {
+  if (!auOk()) return;
+  const t = AU.ctx.currentTime;
+  tone(523, t, 0.1, 'square', 0.04); tone(784, t + 0.08, 0.1, 'square', 0.04); tone(1047, t + 0.16, 0.3, 'square', 0.045);
+}
+function sfxTele(vol) {
+  if (!auOk()) return;
+  const ctx = AU.ctx, t = ctx.currentTime;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(300, t); o.frequency.exponentialRampToValueAtTime(2400, t + 0.45);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09 * vol, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t + 0.65);
+  tone(1568, t + 0.35, 0.4, 'triangle', 0.04 * vol); tone(2093, t + 0.45, 0.5, 'triangle', 0.03 * vol);
 }
 function sfxCoin(item) {
   if (!auOk()) return;
@@ -6706,7 +7067,7 @@ function buildJailMesh() {
   g.strokeStyle = '#35e07a'; g.lineWidth = 10; g.strokeRect(5, 5, 502, 150);
   g.fillStyle = '#ffffff'; g.font = `900 64px ${JP_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText('牢屋  JAIL', 256, 62);
-  g.fillStyle = '#9ff5bf'; g.font = `800 28px ${JP_FONT}`; g.fillText('さわると、なかまを助けられる', 256, 122);
+  g.fillStyle = '#9ff5bf'; g.font = `800 28px ${JP_FONT}`; g.fillText(`緑の輪に${RESCUE_HOLD}秒ふれると、なかまを助けられる`, 256, 122);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false }));
   spr.scale.set(4.2, 1.31, 1); spr.position.set(JAIL.cx, y0 + 3.4, JAIL.cz); grp.add(spr);
@@ -6721,7 +7082,7 @@ function jailSpot(i) {
 }
 // 逃げCPUを牢屋へ
 function runnerToJail(r) {
-  r.alive = false; r.jailed = true; r.path = null; r.ride = null;
+  r.alive = false; r.jailed = true; r.path = null; r.ride = null; r.inv = null; r.rescueHold = 0;   // 持っていたアイテムは没収
   if (r.pathReq) r.pathReq.cancel = true;
   const [x, z] = jailSpot(G.runners.indexOf(r));
   r.f = JAIL.f; r.x = x; r.z = z; r.y = LEVEL[JAIL.f]; r.vx = 0; r.vz = 0; r.amp = 0;
@@ -6762,13 +7123,58 @@ function openJail(by) {
   }
   if (n > 0) {
     G.rescues = (G.rescues || 0) + (by === player ? n : 0);
-    broadcast(by === player ? `牢屋を開けた！ ${n}人を助けた！` : `なかまが牢屋を開けた！ ${n}人が逃げ出した！`, 4);
-    sfxWin();
+    if (G.hunter) { broadcast(`逃げCPUが牢屋を開けた！ ${n}人が逃げ出した！`, 4); sfxAlert(); }
+    else { broadcast(by === player ? `牢屋を開けた！ ${n}人を助けた！` : `なかまが牢屋を開けた！ ${n}人が逃げ出した！`, 4); sfxWin(); }
   }
 }
 function jailBlocks(f, x, z, r) {
   // 牢屋の中にいる間は、外に出られない
   return G.inJail && (f !== JAIL.f || Math.hypot(x - JAIL.cx, z - JAIL.cz) > JAIL.r - 0.35 - r);
+}
+// 救出：緑の輪に RESCUE_HOLD 秒ふれ続けると開く（はなれるとやり直し）
+// 見張り：牢屋にだれかいる間、ハンター1体が牢屋のまわりを見張る（GUARD_DUTY 秒ごとに交代。交代の間は GUARD_REST 秒あく）
+const RESCUE_HOLD = 4, GUARD_DUTY = 45, GUARD_REST = 20, JAIL_DANGER = 14;
+// 牢屋の近くにハンター（鬼になって遊んでいる時はプレイヤーも）がいるか
+function jailThreat() {
+  for (const o of G.oni) {
+    if (!o.alive || o.held || o.ride || o.f !== JAIL.f) continue;
+    if (Math.hypot(o.x - JAIL.cx, o.z - JAIL.cz) < JAIL_DANGER) return true;
+  }
+  if (G.hunter && player.f === JAIL.f && Math.hypot(player.x - JAIL.cx, player.z - JAIL.cz) < JAIL_DANGER) return true;
+  return false;
+}
+function updateJailGuard(dt, occupied) {
+  const gd = G.guard;
+  if (gd && (!gd.alive || gd.state !== 'jailguard')) { G.guard = null; G.guardCool = Math.max(G.guardCool || 0, 8); }
+  if (G.guardCool > 0) G.guardCool -= dt;
+  if (G.guard && (!occupied || G.t > G.guard.guardEnd)) {
+    const o = G.guard; G.guard = null;
+    oniSetState(o, 'patrol'); o.path = null; o.wait = 0.5;
+    if (occupied) G.guardCool = GUARD_REST;
+  }
+  if (!occupied || G.guard || G.guardCool > 0) return;
+  G.guardCool = 2;   // 見つからなければ2秒後にまた探す
+  let out = 0; for (const o of G.oni) if (o.alive && !o.held) out++;
+  if (out < 2) return;   // ハンターが1体だけの時は見張らない
+  let best = null, bd = 1e9;
+  for (const o of G.oni) {
+    if (!o.alive || o.held || o.ride || o.cab) continue;
+    if (o.state !== 'patrol' && o.state !== 'search' && o.state !== 'listen') continue;
+    const d = Math.hypot(o.x - JAIL.cx, o.z - JAIL.cz) + Math.abs(o.f - JAIL.f) * 40;
+    if (d < bd) { bd = d; best = o; }
+  }
+  if (!best) return;
+  oniSetState(best, 'jailguard'); best.path = null; best.claim = null; best.look = 0;
+  best.guardEnd = G.t + GUARD_DUTY + Math.min(40, bd / 5);
+  G.guard = best;
+}
+function showRescueBar(k) {
+  const el = $('rescue-bar');
+  if (!el) return;
+  if (k < 0) { if (!el.classList.contains('hidden')) el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  $('rescue-fill').style.transform = `scaleX(${clamp(k, 0, 1)})`;
+  $('rescue-t').textContent = Math.max(0, RESCUE_HOLD * (1 - k)).toFixed(1);
 }
 function updateJail(dt) {
   if (G.mode !== 'tag') return;
@@ -6776,13 +7182,22 @@ function updateJail(dt) {
   if (G.jailGlow) G.jailGlow.material.opacity = occupied ? 0.35 + Math.sin(G.t * 5) * 0.2 : 0.18;
   if (G.safeT > 0) G.safeT -= dt;
   for (const r of G.runners) if (r.safeT > 0) r.safeT -= dt;
-  if (G.phase !== 'run') return;
-  // 外からさわると開く（プレイヤー）
-  if (!G.inJail && occupied && player.f === JAIL.f && !player.ride && Math.hypot(player.x - JAIL.cx, player.z - JAIL.cz) < JAIL.r + 0.75) openJail(player);
-  // 外からさわると開く（逃げCPU）
+  if (G.phase !== 'run') { showRescueBar(-1); return; }
+  updateJailGuard(dt, occupied);
+  // 外から緑の輪にふれ続けると開く（プレイヤー）
+  let pHold = false;
+  if (!G.hunter && !G.inJail && occupied && player.f === JAIL.f && !player.ride && Math.hypot(player.x - JAIL.cx, player.z - JAIL.cz) < JAIL.r + 0.75) {
+    pHold = true;
+    G.rescueHold = (G.rescueHold || 0) + dt;
+    if (G.rescueHold >= RESCUE_HOLD) { G.rescueHold = 0; pHold = false; openJail(player); }
+  } else G.rescueHold = 0;
+  showRescueBar(pHold ? G.rescueHold / RESCUE_HOLD : -1);
+  // 外から緑の輪にふれ続けると開く（逃げCPU）
   if (occupied) for (const r of G.runners) {
-    if (!r.alive || r.f !== JAIL.f || r.ride) continue;
-    if (Math.hypot(r.x - JAIL.cx, r.z - JAIL.cz) < JAIL.r + 0.75) { openJail(r); break; }
+    if (!r.alive || r.f !== JAIL.f || r.ride || Math.hypot(r.x - JAIL.cx, r.z - JAIL.cz) >= JAIL.r + 0.75) { r.rescueHold = 0; continue; }
+    if (!(r.rescueHold > 0) && G.hunter && G.t - (G.rescueWarnT || -99) > 6) { G.rescueWarnT = G.t; toast('逃げCPUが牢屋を開けようとしている！', 2); }
+    r.rescueHold = (r.rescueHold || 0) + dt;
+    if (r.rescueHold >= RESCUE_HOLD) { r.rescueHold = 0; openJail(r); break; }
   }
   // プレイヤーが牢屋にいる時は、近くの逃げCPU（2人まで）が助けに向かう
   if (G.inJail) {
@@ -6797,7 +7212,7 @@ function updateJail(dt) {
           const d = Math.hypot(r.x - JAIL.cx, r.z - JAIL.cz) + Math.abs(r.f - JAIL.f) * 30;
           if (d < bd) { bd = d; best = r; }
         }
-        if (best) { best.path = null; if (best.pathReq) best.pathReq.cancel = true; best.pathReq = null; runnerTryRescue(best, true); }
+        if (best && !jailThreat()) { best.path = null; if (best.pathReq) best.pathReq.cancel = true; best.pathReq = null; runnerTryRescue(best, true); }
       }
     }
   }
@@ -6812,6 +7227,8 @@ function updateJail(dt) {
 // 逃げCPU：牢屋にだれかいたら、助けに行くことがある
 function runnerTryRescue(a, force) {
   if (jailCount() === 0) return false;
+  // 牢屋の近くにハンターがいる時は、助けに行かない
+  if (jailThreat()) return false;
   if (!force) {
     let going = 0; for (const r of G.runners) if (r.alive && r.state === 'rescue') going++;
     if (going >= (G.inJail ? 3 : 2)) return false;
@@ -6840,14 +7257,16 @@ function drawJailMap(g, P, size) {
 }
 
 // ---------------------------------------------------------
-// 位置バレ：60秒ごとに、プレイヤーのだいたいの位置がハンターに送られる
+// 位置バレ：90秒ごとに、プレイヤーのだいたいの位置がハンターに送られる
+//   鬼になって遊ぶ時は反対に、逃げCPU全員の位置がプレイヤー（とハンター）に届く
 //   マップに赤い円が出る（＝ハンターが知っている場所）。近いハンターはまっすぐ向かい、
 //   ほかのハンターはエスカレーターの乗り口や円のまわりへ回りこんで、逃げ道をふさぐ
 // ---------------------------------------------------------
-const REVEAL_EVERY = 60, REVEAL_SHOW = 7, REVEAL_R = 8, REVEAL_WARN = 5;
+const REVEAL_EVERY = 90, REVEAL_SHOW = 7, REVEAL_R = 8, REVEAL_WARN = 5;
 function revealReset() {
   G.revealT = REVEAL_EVERY; G.reveal = null; G.revealN = 0; G.revealWarn = false;
   $('reveal-warn').classList.add('hidden'); $('reveal-fx').classList.remove('on');
+  $('reveal-label').textContent = G.hunter ? '逃げCPUの位置を受信まで' : '位置送信まで';
 }
 function updateReveal(dt) {
   if (G.reveal && G.t - G.reveal.t > REVEAL_SHOW) G.reveal = null;
@@ -6861,7 +7280,7 @@ function updateReveal(dt) {
     if (w.dataset.n !== String(n)) { w.dataset.n = String(n); $('reveal-t').textContent = n; if (n <= 3) sfxBeep(false); }
     w.classList.remove('hidden');
   } else w.classList.add('hidden');
-  if (G.revealT <= 0) { doReveal(); G.revealT = REVEAL_EVERY; G.revealWarn = false; w.classList.add('hidden'); }
+  if (G.revealT <= 0) { if (G.hunter) doRevealHunter(); else doReveal(); G.revealT = REVEAL_EVERY; G.revealWarn = false; w.classList.add('hidden'); }
 }
 function doReveal() {
   const p = playerNavPos();
@@ -6880,9 +7299,38 @@ function doReveal() {
   toast('あなたの位置がハンターに送信された！（マップの赤い円）', 2.8);
   oniOnReveal(G.reveal);
 }
+// 鬼になって遊ぶ時：逃げCPU全員の位置が届く（マップに赤い点）。CPUのハンターは近い逃げCPUへ分かれて向かう
+function doRevealHunter() {
+  const pts = [];
+  for (const r of G.runners) {
+    if (!r.alive) continue;
+    const f = r.ride ? r.ride.P.fb : r.f, x = r.ride ? r.ride.P.xb : r.x, z = r.ride ? r.ride.P.zb : r.z;
+    pts.push({ f, x, z });
+  }
+  G.reveal = { multi: pts, f: -1, x: 0, z: 0, r: REVEAL_R, t: G.t };
+  G.revealN = (G.revealN || 0) + 1;
+  sfxBeep(true);
+  const fx = $('reveal-fx'); fx.classList.remove('on'); void fx.offsetWidth; fx.classList.add('on');
+  setTimeout(() => fx.classList.remove('on'), 1800);
+  toast(`逃げCPU${pts.length}人の位置を受信した！（マップの赤い点）`, 2.8);
+  const free = G.oni.filter((o) => o.alive && !o.held && !o.ride && !o.cab && o.state !== 'evuse' && o.state !== 'elev' && o.state !== 'jailguard' && !(o.state === 'chase' && o.seeing));
+  const used = new Set();
+  for (const P of pts) {
+    let best = null, bd = 1e9;
+    for (const o of free) {
+      if (used.has(o)) continue;
+      const d = Math.hypot(o.x - P.x, o.z - P.z) + Math.abs(o.f - P.f) * 35;
+      if (d < bd) { bd = d; best = o; }
+    }
+    if (!best) break;
+    used.add(best);
+    oniSetState(best, 'assist'); best.goal = { f: P.f, x: P.x, z: P.z }; best.path = null; best.guard = false;
+    requestPath(best, P.f, P.x, P.z, 2);
+  }
+}
 // 送られた位置に対して、ハンターを分けて動かす
 function oniOnReveal(R) {
-  const free = G.oni.filter((o) => o.alive && !o.held && !o.ride && !o.cab && o.state !== 'evuse' && o.state !== 'elev' && !(o.state === 'chase' && o.seeing));
+  const free = G.oni.filter((o) => o.alive && !o.held && !o.ride && !o.cab && o.state !== 'evuse' && o.state !== 'elev' && o.state !== 'jailguard' && !(o.state === 'chase' && o.seeing));
   if (!free.length) return;
   const cost = (o) => Math.hypot(o.x - R.x, o.z - R.z) + Math.abs(o.f - R.f) * 35;
   free.sort((a, b) => cost(a) - cost(b));
@@ -6891,8 +7339,8 @@ function oniOnReveal(R) {
     o.goal = { f: g.f, x: g.x, z: g.z }; o.path = null; o.guard = !!guard; o.last = { f: R.f, x: R.x, z: R.z, vx: 0, vz: 0 };
     requestPath(o, g.f, g.x, g.z, 3);
   };
-  // 近い1〜2体は円の中心へまっすぐ
-  const nDirect = free.length >= 4 ? 2 : 1;
+  // 近い1〜3体は円の中心へまっすぐ（ハンターが多いほど、まっすぐ来る数も増える）
+  const nDirect = free.length >= 7 ? 3 : free.length >= 4 ? 2 : 1;
   const used = [{ x: R.x, z: R.z, f: R.f }];
   for (let i = 0; i < nDirect && i < free.length; i++) send(free[i], R, false);
   // 残りは逃げ道（エスカレーターの乗り口・円のまわり）へ回りこむ
@@ -6907,7 +7355,7 @@ function oniOnReveal(R) {
     const x = R.x + Math.cos(an) * rr, z = R.z + Math.sin(an) * rr;
     if (spotOk(R.f, x, z)) cands.push({ f: R.f, x, z });
   }
-  for (let i = nDirect; i < free.length && i < nDirect + 4; i++) {
+  for (let i = nDirect; i < free.length && i < nDirect + 6; i++) {
     const o = free[i];
     let best = null, bs = -1e9;
     for (const c of cands) {
@@ -6939,11 +7387,27 @@ function oniLeadPoint(a, p) {
   return [tx, tz];
 }
 // マップに「ハンターが知っているあなたの位置」を赤い円で描く
-function drawRevealMap(g, P, size) {
+function drawRevealMap(g, P, size, floor) {
   const R = G.reveal;
   if (!R || G.mode !== 'tag') return;
-  const [px, pz] = P(R.x, R.z);
   const age = G.t - R.t, a = clamp(1 - age / REVEAL_SHOW, 0, 1);
+  if (R.multi) {
+    // 鬼になって遊ぶ時：逃げCPUの場所に赤い点
+    g.save();
+    g.globalAlpha = 0.4 + 0.6 * a;
+    const rr = Math.max(3.5, size * 0.3), pulse = rr * (1 + ((age * 1.4) % 1) * 1.6);
+    for (const q of R.multi) {
+      if (q.f !== floor) continue;
+      const [qx, qz] = P(q.x, q.z);
+      g.strokeStyle = '#ff3030'; g.lineWidth = 2;
+      g.beginPath(); g.arc(qx, qz, pulse, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = '#ff2020'; g.beginPath(); g.arc(qx, qz, rr, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke();
+    }
+    g.restore();
+    return;
+  }
+  const [px, pz] = P(R.x, R.z);
   g.save();
   g.globalAlpha = 0.35 + 0.65 * a;
   g.fillStyle = 'rgba(255,40,40,0.28)'; g.strokeStyle = '#ff3030'; g.lineWidth = 2;
@@ -6976,6 +7440,7 @@ function gameSetup(mode) {
   eventsReset();
   pickupsSetup(mode === 'tag');
   G.inJail = false; G.jailT = 0; G.safeT = 0; G.jailedTimes = 0; G.rescues = 0; G.jailLose = '';
+  G.guard = null; G.guardCool = 0; G.rescueHold = 0; G.rescueWarnT = -99; G.catches = 0;
   buildJailMesh().visible = mode === 'tag';
   $('jail-info').classList.add('hidden');
   for (const ev of evs) { ev.riders.length = 0; ev.claim = null; ev.service = 0; ev.hold = 0; }
@@ -6983,7 +7448,9 @@ function gameSetup(mode) {
   // 放出までの待ち時間（ルール設定）
   G.phase = 'count'; G.count = Math.round(rules.releaseSec); G.countTotal = G.count;
   // 逃げCPU：各階にばらけて、プレイヤーから少し離れた所
-  const nR = Math.round(rules.runnerCount), nO = Math.round(rules.oniCount);
+  //   鬼になって遊ぶ時：鬼の人数にはプレイヤーも入る（CPUのハンターは1体少ない）。逃げCPUは最低1人
+  const nR = Math.max(G.hunter ? 1 : 0, Math.round(rules.runnerCount));
+  const nO = Math.round(clamp(rules.oniCount, 1, RULE_DEFS.oniCount.max)) - (G.hunter ? 1 : 0);
   for (let i = 0; i < nR; i++) {
     const f = i % 3;
     let p = null;
@@ -7023,7 +7490,7 @@ function gameSetup(mode) {
     a.holdYaw = a.yaw;
     G.agents.push(a); G.oni.push(a);
   }
-  setHbox(G.oni.length > 0);
+  setHbox(G.oni.length > 0 || !!G.hunter);
   buildAgentMeshes();
   paintAgents();
   drawAgents();
@@ -7196,7 +7663,7 @@ function playerNavPos() {
 function playerSightFloor() { return player.ride ? player.ride.from : player.f; }
 function playerPos3() { return { x: player.x, y: player.y, z: player.z }; }
 function playerVisibleFrom(a, maxD) {
-  if (state !== 'play' || G.caughtBy || G.god || G.inJail) return 0;
+  if (state !== 'play' || G.caughtBy || G.god || G.hunter || G.inJail) return 0;
   const pf = playerSightFloor();
   let okF = a.f === pf || (player.ride && a.f === pf + 1);
   if (!okF) return 0;
@@ -7210,6 +7677,8 @@ function playerVisibleFrom(a, maxD) {
     if ((fx * dx + fz * dz) / d < 0.26) return 0;
   }
   if (!sightClear(a.f, a.x, a.z, player.x, player.z)) return 0;
+  // 煙玉のけむりの向こう（中）は見えない（すぐ目の前は別）
+  if (d > 1.6 && smokeBlocks(a.f, a.x, a.z, player.x, player.z)) return 0;
   return d;
 }
 function runnerVisibleFrom(a, r, maxD) {
@@ -7222,6 +7691,7 @@ function runnerVisibleFrom(a, r, maxD) {
     if ((fx * dx + fz * dz) / d < 0.26) return 0;
   }
   if (!sightClear(a.f, a.x, a.z, r.x, r.z)) return 0;
+  if (d > 1.6 && smokeBlocks(a.f, a.x, a.z, r.x, r.z)) return 0;
   return d;
 }
 
@@ -7412,7 +7882,7 @@ function oniEvUse(a, dt, S) {
   if (ev.state !== 'moving' && ev.door > 0.85) {
     if (ev.atF === a.evTo) { a.evp = 'exit'; return; }
     // 目的の階でなくても、ドアの外にプレイヤーが見えたら飛び出す
-    if (!player.cab && !player.ride && player.f === ev.atF && state === 'play' && !G.god) {
+    if (!player.cab && !player.ride && player.f === ev.atF && state === 'play' && !G.god && !G.hunter) {
       const d = Math.hypot(player.x - ox, player.z - oz);
       if (d < Math.min(16, oniVis()) && sightClear(ev.atF, ox, oz, player.x, player.z)) { a.evChase = true; a.evp = 'exit'; return; }
     }
@@ -7569,6 +8039,8 @@ function oniUpdate(a, dt, S) {
         if (!spotOk(a.last.f, tx, tz)) { tx = a.last.x; tz = a.last.z; }
         a.goal = { f: a.last.f, x: tx, z: tz };
         requestPath(a, a.last.f, tx, tz, 3);
+        // 見失ったら、近くの仲間に左右から回りこんでもらう（プレイヤーを追っていた時）
+        if (a.tgtPlayer && S.assist > 0) oniFlank(a, tx, tz, a.last.f);
       }
       let done = false;
       if (!a.path && a.pathReq && a.last.f === a.f) {
@@ -7651,7 +8123,7 @@ function oniUpdate(a, dt, S) {
     if (!a.path && !a.pathReq) {
       // 近くのエレベーターにプレイヤーが乗っていそうなら、調べに行く
       const pc = player.cab;
-      if (pc && pc.atF === a.f && pc.state !== 'moving' && !G.god) {
+      if (pc && pc.atF === a.f && pc.state !== 'moving' && !G.god && !G.hunter) {
         const [ex, ez] = evDoorOut(pc);
         if (Math.hypot(ex - a.x, ez - a.z) < 22 && Math.random() < 0.35 + S.wc * 0.5) { oniSetState(a, 'elev'); a.ev = pc; a.tgtPlayer = true; a.path = null; return; }
       }
@@ -7692,7 +8164,7 @@ function oniUpdate(a, dt, S) {
     const done = agentFollow(a, a.spd, dt);
     if ((done && !a.pathReq) || a.stateT > 25) {
       const pc = player.cab;
-      if (pc && pc.atF === a.f && pc.state !== 'moving' && !G.god) {
+      if (pc && pc.atF === a.f && pc.state !== 'moving' && !G.god && !G.hunter) {
         const [ex, ez] = evDoorOut(pc);
         if (Math.hypot(ex - a.x, ez - a.z) < 12) { oniSetState(a, 'elev'); a.ev = pc; a.tgtPlayer = true; a.path = null; return; }
       }
@@ -7701,6 +8173,24 @@ function oniUpdate(a, dt, S) {
       oniSetState(a, 'search'); a.searchLeft = S.search * (guard ? 0.8 : 0.6); a.searchCenter = { ...(a.goal || { f: a.f, x: a.x, z: a.z }), vx: 0, vz: 0 }; a.path = null; a.look = guard ? 5.5 : 0.8;
     }
     if (agentStuck(a, dt, true)) { a.path = null; if (a.goal) requestPath(a, a.goal.f, a.goal.x, a.goal.z, 1); }
+    return;
+  }
+  if (a.state === 'jailguard') {
+    // 牢屋の見張り：牢屋のまわり（6〜18m）を歩いては立ち止まって見回す
+    a.spd = sp * 0.55;
+    if (a.look > 0) { a.look -= dt; a.yaw += dt * 1.6 * (a.idx % 2 ? 1 : -1); agentAnim(a, 0, dt); return; }
+    if (!a.path && !a.pathReq) {
+      for (let t = 0; t < 12; t++) {
+        const an = Math.random() * Math.PI * 2, rr = 6 + Math.random() * 12;
+        const x = JAIL.cx + Math.cos(an) * rr, z = JAIL.cz + Math.sin(an) * rr;
+        if (spotOk(JAIL.f, x, z)) { a.goal = { f: JAIL.f, x, z }; requestPath(a, JAIL.f, x, z, 1); break; }
+      }
+      if (!a.pathReq) a.look = 1;
+      return;
+    }
+    const done = agentFollow(a, a.spd, dt);
+    if (done && a.path && !a.pathReq) { a.path = null; a.look = 1.5 + Math.random() * 2.5; }
+    if (agentStuck(a, dt, !!a.path)) a.path = null;
     return;
   }
   // patrol
@@ -7716,12 +8206,44 @@ function oniUpdate(a, dt, S) {
   if (agentStuck(a, dt, !!a.path)) { a.path = null; if (a.stuckT > 2) { a.wait = 0.5; } }
 }
 
+// 見失った時の回りこみ：逃げた方向の左右・少し先へ、近くの仲間を2体まで向かわせる
+function oniFlank(a, tx, tz, f) {
+  const list = [];
+  for (const o of G.oni) {
+    if (o === a || !o.alive || o.held || o.ride || o.cab || o.f !== f) continue;
+    if (o.state !== 'patrol' && o.state !== 'search' && o.state !== 'listen') continue;
+    const d = Math.hypot(o.x - tx, o.z - tz);
+    if (d < 45) list.push({ o, d });
+  }
+  list.sort((p, q) => p.d - q.d);
+  const vx = a.last.vx || 0, vz = a.last.vz || 0, vl = Math.hypot(vx, vz);
+  const ux = vl > 0.3 ? vx / vl : 0, uz = vl > 0.3 ? vz / vl : 0;
+  for (let i = 0; i < 2 && i < list.length; i++) {
+    const o = list[i].o, side = i === 0 ? 1 : -1;
+    let gx = tx + ux * 8 - uz * 7 * side, gz = tz + uz * 8 + ux * 7 * side;
+    if (vl <= 0.3) { const an = Math.random() * Math.PI * 2; gx = tx + Math.cos(an) * 9; gz = tz + Math.sin(an) * 9; }
+    if (!spotOk(f, gx, gz)) { const id = navNearest(f, gx, gz, 6); if (id < 0) continue; gx = navX(id); gz = navZ(id); }
+    oniSetState(o, 'assist'); o.goal = { f, x: gx, z: gz }; o.path = null; o.guard = true;
+    requestPath(o, f, gx, gz, 2);
+  }
+}
+
 // ---------------------------------------------------------
 // 逃げCPU
 //   wander（歩き回る）/ browse（店で立ち止まる）/ flee（逃げる）/ hide（隠れてじっとする）
 // ---------------------------------------------------------
 function runnerPickWander(a) {
   const P = a.pers;
+  // ときどき、近くに落ちているアイテムを拾いに行く
+  if (G.pick && Math.random() < 0.25) {
+    let best = null, bd = 32;
+    for (const p of G.pick) {
+      if (!p.alive || p.f !== a.f || p.kind === 'coin' || p.kind === 'lure' || (a.inv && a.inv[p.kind])) continue;
+      const d = Math.hypot(p.x - a.x, p.z - a.z);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (best) { a.goal = { f: best.f, x: best.x, z: best.z, kind: 0 }; requestPath(a, best.f, best.x, best.z, 0); return; }
+  }
   let R = null;
   for (let t = 0; t < 10 && !R; t++) {
     const f = Math.random() < 0.82 ? a.f : Math.floor(Math.random() * 3);
@@ -7754,6 +8276,18 @@ function runnerThreat(a) {
     if (!chasingMe && d > 4 && !sightClear(a.f, a.x, a.z, o.x, o.z)) continue;
     const k = chasingMe ? d * 0.6 : d;
     if (k < bd) { bd = k; best = o; }
+  }
+  // 鬼になって遊んでいる時は、プレイヤーもこわがる（少し強めに）
+  if (G.hunter && G.phase === 'run' && state === 'play' && playerSightFloor() === a.f) {
+    const d = Math.hypot(player.x - a.x, player.z - a.z);
+    if (d < see * 1.1 && (d < 5 || sightClear(a.f, a.x, a.z, player.x, player.z))) {
+      const k = d * 0.7;
+      if (k < bd) {
+        bd = k;
+        best = G.meObj || (G.meObj = { alive: true, isPlayer: true, kind: 'player' });
+        best.f = a.f; best.x = player.x; best.z = player.z;
+      }
+    }
   }
   return best;
 }
@@ -7813,6 +8347,7 @@ function runnerUpdate(a, dt) {
     if (o) {
       a.fearAt = { f: o.f, x: o.x, z: o.z, t: G.t };
       a.threat = o;
+      if (a.inv) runnerUseItem(a, o);
       if (a.state !== 'flee') { a.state = 'flee'; a.stateT = 0; a.path = null; a.fleeRe = 0; }
       a.calmT = 0;
     } else if (a.state === 'flee') {
@@ -7860,10 +8395,23 @@ function runnerUpdate(a, dt) {
     return;
   }
   if (a.state === 'rescue') {
-    // 牢屋へ助けに行く（着いたら updateJail が開ける）
+    // 牢屋へ助けに行く（緑の輪に着いたら、開くまで立ち止まる。開けるのは updateJail）
     a.spd = 3.6 * P.spd;
+    const inRing = a.f === JAIL.f && Math.hypot(a.x - JAIL.cx, a.z - JAIL.cz) < JAIL.r + 0.75;
+    if (inRing && jailCount() > 0 && a.stateT < 90) {
+      a.vx = 0; a.vz = 0; a.path = null;
+      agentAnim(a, 0, dt); agentFace(a, JAIL.cx, JAIL.cz, dt);
+      return;
+    }
+    // 牢屋の近くにハンターがいたら、いったんあきらめる
+    a.rescueChk = (a.rescueChk || 0) - dt;
+    if (a.rescueChk <= 0) {
+      a.rescueChk = 0.5;
+      if (a.f === JAIL.f && Math.hypot(a.x - JAIL.cx, a.z - JAIL.cz) < 30 && jailThreat()) { a.state = 'wander'; a.stateT = 0; a.path = null; return; }
+    }
     const done = agentFollow(a, a.spd, dt);
-    if ((done && !a.pathReq) || a.stateT > 90 || jailCount() === 0) { a.state = 'wander'; a.stateT = 0; a.path = null; }
+    const arrived = a.f === JAIL.f && Math.hypot(a.x - JAIL.cx, a.z - JAIL.cz) < JAIL.r + 0.75;
+    if ((done && !a.pathReq && !arrived) || a.stateT > 90 || jailCount() === 0) { a.state = 'wander'; a.stateT = 0; a.path = null; }
     if (agentStuck(a, dt, true)) { a.path = null; if (a.goal) requestPath(a, a.goal.f, a.goal.x, a.goal.z, 1); }
     return;
   }
@@ -7915,8 +8463,9 @@ function updateGame(dt) {
     if (G.timeLeft <= 10 && Math.ceil(G.timeLeft) !== G.warned10) { G.warned10 = Math.ceil(G.timeLeft); if (G.warned10 > 0) sfxBeep(false); }
     if (G.timeLeft <= 0) {
       G.timeLeft = 0;
-      // 牢屋の中で時間切れは負け
-      if (G.inJail) { G.jailLose = '牢屋の中で時間切れ…'; gameEnd(false); } else gameEnd(true);
+      // 牢屋の中で時間切れは負け。鬼になって遊んでいる時は、時間切れ＝逃げ切られて負け
+      if (G.hunter) { G.jailLose = '時間切れ…'; gameEnd(false); }
+      else if (G.inJail) { G.jailLose = '牢屋の中で時間切れ…'; gameEnd(false); } else gameEnd(true);
       return;
     }
   }
@@ -7928,16 +8477,19 @@ function updateGame(dt) {
   if (G.result) return;
   updatePaths();
   // 遠くの人は、計算の回数を減らす（見た目はなめらかなまま）
+  //   人数が多い時（鬼と逃げCPUで36人より多い）は、もっと近くから間引いて軽くする
   const pf = playerSightFloor();
+  const heavy = G.agents.length > 36;
+  const lodNear = heavy ? 46 : 70, lodGap = heavy ? 0.14 : 0.1, lodMax = heavy ? 0.3 : 0.25;
   for (const a of G.agents) {
     if (!a.alive) continue;
-    const far = a.f !== pf ? Math.hypot(a.x - player.x, a.z - player.z) > 25 : Math.hypot(a.x - player.x, a.z - player.z) > 70;
+    const far = a.f !== pf ? Math.hypot(a.x - player.x, a.z - player.z) > 25 : Math.hypot(a.x - player.x, a.z - player.z) > lodNear;
     const busy = a.kind === 'oni' && (a.state === 'chase' || a.state === 'elev' || a.state === 'evuse' || a.state === 'ambush');
     let step = dt;
     if (far && !busy) {
       a.lod += dt;
-      if (a.lod < 0.1) continue;
-      step = Math.min(0.25, a.lod); a.lod = 0;
+      if (a.lod < lodGap) continue;
+      step = Math.min(lodMax, a.lod); a.lod = 0;
     }
     if (a.kind === 'oni') {
       // 放出前のハンターは、ボックスの中で外を向いて立っている（ときどき首をふる）
@@ -7956,7 +8508,7 @@ function updateGame(dt) {
     for (const o of G.oni) {
       if (!o.alive || o.held) continue;
       // プレイヤー
-      if (!G.caughtBy && state === 'play' && !G.god && !G.inJail && !(G.safeT > 0)) {
+      if (!G.caughtBy && state === 'play' && !G.god && !G.hunter && !G.inJail && !(G.safeT > 0)) {
         const dy = Math.abs(o.y - player.y);
         const d = Math.hypot(o.x - player.x, o.z - player.z);
         let hit = dy < 1.1 && d < 0.85;
@@ -7974,6 +8526,17 @@ function updateGame(dt) {
         if (Math.hypot(r.x - o.x, r.z - o.z) < 0.8) runnerCaught(r, o);
       }
     }
+    // 鬼になって遊んでいる時：プレイヤーがさわると確保
+    if (G.hunter && state === 'play') {
+      for (const r of G.runners) {
+        if (!r.alive || r.safeT > 0) continue;
+        if (Math.abs(r.y - player.y) > 1.1) continue;
+        if (Math.abs(r.x - player.x) > 1 || Math.abs(r.z - player.z) > 1) continue;
+        if (Math.hypot(r.x - player.x, r.z - player.z) < 0.9) runnerCaught(r, player);
+      }
+      // 全員が牢屋に入ったら勝ち
+      if (G.runners.length > 0 && runnersLeft() === 0) { gameEnd(true); return; }
+    }
   }
   // 足音（ダッシュ中は大きい）→ 鬼に聞こえる
   // （プレイヤー側で G.noise を更新する）
@@ -7985,7 +8548,7 @@ function updateGame(dt) {
 const CAB_WARN = 12, CAB_LIMIT = 20, CAB_SERVICE = 10;
 function updateCabCamp(dt) {
   const ev = player.cab;
-  if (ev && !G.god) {
+  if (ev && !G.god && !G.hunter) {
     G.cabT += dt;
     if (G.cabT > CAB_WARN && !G.cabWarned) { G.cabWarned = true; toast('エレベーターに長くいると、点検で止まります！', 2.4); }
     if (G.cabT > CAB_LIMIT && !(ev.service > 0) && ev.state !== 'moving' && ev.atF >= 0) {
@@ -8009,14 +8572,27 @@ function updateCabCamp(dt) {
 }
 function runnerCaught(r, o) {
   if (r.safeT > 0) return;   // 牢屋から出たばかりは捕まらない
+  const d = Math.hypot(r.x - player.x, r.z - player.z), sameF = r.f === playerSightFloor();
   runnerToJail(r);
-  o.state = 'patrol'; o.path = null; o.wait = 1.2; o.tgt = null;
   const left = runnersLeft();
-  const d = Math.hypot(r.x - player.x, r.z - player.z);
-  toast(`逃げCPUが捕まって牢屋へ！ のこり${left}人`, 2.0);
-  if (d < 45 && r.f === playerSightFloor()) sfxCatchFar(d);
+  if (o === player) {
+    // プレイヤー（鬼）が捕まえた
+    G.catches = (G.catches || 0) + 1;
+    toast(`確保！ 牢屋へ送った！ のこり${left}人`, 2.0);
+    sfxGotcha();
+    return;
+  }
+  o.state = 'patrol'; o.path = null; o.wait = 1.2; o.tgt = null;
+  toast(G.hunter ? `ハンターが逃げCPUを確保！ のこり${left}人` : `逃げCPUが捕まって牢屋へ！ のこり${left}人`, 2.0);
+  if (d < 45 && sameF) sfxCatchFar(d);
+}
+function sfxGotcha() {
+  if (!auOk()) return;
+  const t = AU.ctx.currentTime;
+  tone(784, t, 0.12, 'square', 0.06); tone(1047, t + 0.1, 0.12, 'square', 0.06); tone(1568, t + 0.2, 0.4, 'square', 0.05);
 }
 function playerCaught(o) {
+  closeRing();
   G.caughtBy = o; G.caughtT = 0;
   state = 'caught';
   // 確保の演出：画面が白く光って「確保！」、カメラがゆれる
@@ -8062,6 +8638,23 @@ function updateCaught(dt) {
 function gameEnd(win) {
   if (G.result) return;
   const survived = G.timeTotal - G.timeLeft;
+  closeRing();
+  if (G.hunter) {
+    // 鬼になって遊んだ時の記録（逃げる側の記録とは別）
+    G.result = { win, survived, left: runnersLeft(), total: G.runners.length, catches: G.catches || 0, dist: G.dist, hunter: true };
+    record.hPlays++;
+    let hb = false;
+    if (win) { record.hWins++; if (!(record.hBest > 0) || survived < record.hBest - 0.5) { hb = record.hBest > 0; record.hBest = survived; } }
+    saveRecord();
+    state = 'over'; G.phase = 'over';
+    $('jail-info').classList.add('hidden'); showRescueBar(-1);
+    input.keys.clear(); input.joyX = 0; input.joyY = 0;
+    if (mapOpen) toggleMapForce(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    if (win) sfxWin(); else sfxLose();
+    showResult(G.result, hb);
+    return;
+  }
   G.result = { win, survived, left: runnersLeft(), total: G.runners.length, spotted: G.spottedCount, dist: G.dist, coins: G.coins || 0 };
   G.result.bestCoins = G.result.coins > record.coins;
   if (G.result.coins > record.coins) record.coins = G.result.coins;
@@ -8072,7 +8665,7 @@ function gameEnd(win) {
   saveRecord();
   state = 'over';
   G.phase = 'over';
-  $('jail-info').classList.add('hidden');
+  $('jail-info').classList.add('hidden'); showRescueBar(-1);
   input.keys.clear(); input.joyX = 0; input.joyY = 0;
   if (mapOpen) toggleMapForce(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -8081,6 +8674,23 @@ function gameEnd(win) {
 }
 const fmtTime = (s) => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 function showResult(r, isBest) {
+  if (r.hunter) {
+    $('res-title').textContent = r.win ? '全員確保！' : '逃げ切られた…';
+    $('res-title').className = r.win ? 'win' : 'lose';
+    $('res-sub').textContent = r.win ? `${fmtTime(r.survived)}で全員を牢屋に入れた！${isBest ? '（最速記録！）' : ''}` : `${G.jailLose ? G.jailLose + ' ' : ''}${r.left}人に逃げ切られた`;
+    const rowsH = [
+      ['あなたが捕まえた人数', `${r.catches}人`],
+      ['牢屋の中 ／ 逃げCPU', `${r.total - r.left} / ${r.total}人`],
+      ['かかった時間', fmtTime(r.survived)],
+      ['走った距離', `${Math.round(r.dist)}m`],
+      ['鬼での成績', `${record.hWins}勝 / ${record.hPlays}回${record.hBest > 0 ? `（最速 ${fmtTime(record.hBest)}）` : ''}`],
+    ];
+    $('res-stats').innerHTML = rowsH.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+    showScreen('result');
+    $('hud').classList.add('hidden');
+    $('touch-ui').classList.add('hidden');
+    return;
+  }
   $('res-title').textContent = r.win ? '逃げ切り成功！' : 'つかまった…';
   $('res-title').className = r.win ? 'win' : 'lose';
   $('res-sub').textContent = r.win ? `${fmtTime(G.timeTotal)} 逃げ切った！` : `${G.jailLose ? G.jailLose + ' ' : ''}${fmtTime(r.survived)} 逃げた${isBest ? '（自己ベスト！）' : ''}`;
@@ -8088,6 +8698,7 @@ function showResult(r, isBest) {
     ['逃げた時間', fmtTime(r.survived) + (isBest && r.win ? '（自己ベスト！）' : '')],
     ['生き残った逃げCPU', `${r.left} / ${r.total}人`],
     ['集めたコイン', `${r.coins}枚${r.bestCoins ? '（最高記録！）' : ''}`],
+    ['使ったアイテム', `${G.itemsUsed || 0}個`],
     ['牢屋に入った回数／助けた人数', `${G.jailedTimes || 0}回 ／ ${G.rescues || 0}人`],
     ['鬼に見つかった回数', `${r.spotted}回`],
     ['走った距離', `${Math.round(r.dist)}m`],
@@ -8130,6 +8741,12 @@ function staminaTick(dt, dashing, moved) {
 // 危険度（赤いふち・心臓の音・鬼の方向）
 // ---------------------------------------------------------
 function updateDanger(dt) {
+  if (G.hunter) {
+    // 鬼になって遊んでいる時は、危険の演出はなし
+    G.danger = 0; G.chasing = false; G.nearK = 0;
+    $('danger').style.opacity = '0'; $('flicker').style.opacity = '0'; $('oni-dir').classList.add('hidden');
+    return;
+  }
   let dz = 0, dirO = null, dirD = 1e9;
   G.chasing = false;
   const pf = playerSightFloor();
@@ -8197,7 +8814,8 @@ function updateGameHud(dt) {
     // 残り10秒までは小さく上に、10秒を切ったら大きく真ん中に
     const big = G.count <= 10;
     c.classList.toggle('small', !big);
-    c.innerHTML = big ? `<small>ハンター放出まで</small>${Math.ceil(G.count)}` : `<small>ハンター放出まで</small>${fmtTime(G.count)}`;
+    const lb = G.hunter ? 'あなたの放出まで' : 'ハンター放出まで';
+    c.innerHTML = big ? `<small>${lb}</small>${Math.ceil(G.count)}` : `<small>${lb}</small>${fmtTime(G.count)}`;
   } else {
     $('countdown').classList.add('hidden');
     t.textContent = fmtTime(G.timeLeft);
@@ -8209,6 +8827,10 @@ function updateGameHud(dt) {
   fill.style.transform = `scaleX(${clamp(G.stamina / G.staminaMax, 0, 1)})`;
   $('stamina').classList.toggle('tired', G.tired);
   $('btn-dash').classList.toggle('tired', G.tired);
+  // 煙玉のけむりの中にいる時は、画面が白っぽくかすむ
+  const sm = inSmoke(playerSightFloor(), player.x, player.z);
+  const sf = $('smoke-fx');
+  if (sf.dataset.k !== sm.toFixed(2)) { sf.dataset.k = sm.toFixed(2); sf.style.opacity = String(sm * 0.75); }
 }
 
 // ---------------------------------------------------------
@@ -8303,7 +8925,7 @@ function refreshRulesUI() {
     $('r-' + k + '-v').textContent = RULE_FMT[k](rules[k]);
   }
   Object.assign(rules, RULE_FIXED);
-  $('rules-note').textContent = `ハンターは本気モード：見失っても約${smartOf().search}秒探し、仲間を呼び、先回りもします。${RULE_FIXED.releaseSec}秒後に放出、${RULE_FIXED.wave2Min}分後に追加ハンター。${REVEAL_EVERY}秒ごとに、あなたの位置がハンターに送信されます。`;
+  $('rules-note').textContent = `ハンターは本気モード：見失っても約${smartOf().search}秒探し、仲間を呼び、左右から回りこみます。${RULE_FIXED.releaseSec}秒後に放出、${RULE_FIXED.wave2Min}分後に追加ハンター。${REVEAL_EVERY}秒ごとに、あなたの位置がハンターに送信されます。鬼になって遊ぶ時は、鬼の人数にあなたも入ります。`;
 }
 function bindRules() {
   for (const k in RULE_DEFS) {
@@ -8328,7 +8950,7 @@ function bindRules() {
 const Q = () => CONFIG.quality[settings.quality] || CONFIG.quality.mid;
 const player = { f: 0, x: 190, z: 35, y: 0, yaw: Math.PI, pitch: -0.04, vx: 0, vz: 0, ride: null, cab: null, bob: 0, stepDist: 0, moving: false };
 function blockedAt(f, x, z, r) {
-  if (G.hbox && hboxHit(f, x, z, r)) return true;   // ハンターボックスの柵
+  if (G.hbox && !G.hunter && hboxHit(f, x, z, r)) return true;   // ハンターボックスの柵（鬼になって遊ぶ時は通れる）
   if (G.inJail && jailBlocks(f, x, z, r)) return true;   // 牢屋の中
   const g = GRID[f];
   const i0 = Math.floor((x - r - GX0) / CELL), i1 = Math.floor((x + r - GX0) / CELL);
@@ -8404,8 +9026,9 @@ function updatePlayer(dt) {
   player.pitch = clamp(player.pitch, -1.45, 1.45);
   // 探索モードの空中移動
   if (player.fly) { updateFly(dt); return; }
-  // 移動
-  const [ix, iz] = moveInput();
+  // 移動（鬼になって遊ぶ時は、放出まで動けない。見回すことはできる）
+  const lockMove = G.mode === 'tag' && G.hunter && G.phase === 'count';
+  const [ix, iz] = lockMove ? [0, 0] : moveInput();
   const wantDash = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight') || input.touchDash;
   // ダッシュしようとしたら立ち上がる
   if (wantDash && player.crouch && (ix || iz)) setCrouch(false);
@@ -8736,6 +9359,8 @@ function bindInput() {
   window.addEventListener('keydown', (e) => {
     if (state !== 'play') { if (e.code === 'Escape' && state === 'pause') resumeGame(); return; }
     if (e.code === 'AltLeft' || e.code === 'AltRight') { e.preventDefault(); if (!e.repeat) toggleCursor(); return; }
+    // Tab を押している間はアイテムのリングメニュー
+    if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) openRing(); return; }
     input.keys.add(e.code);
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     // 探索モード：Space で飛ぶ（飛んでいる時は Space 2回で着地）
@@ -8749,18 +9374,33 @@ function bindInput() {
     if (e.code === 'KeyM') toggleMap();
     if (e.code === 'F4') { e.preventDefault(); cycleView(); }
     if (e.code === 'KeyC' && !e.repeat && !player.fly) setCrouch(!player.crouch);
-    if (e.code === 'KeyQ' && !e.repeat) throwLure();
     if (e.code === 'KeyP') pauseGame();
     if (e.code === 'Escape' && mapOpen) toggleMap(false);
     else if (e.code === 'Escape' && cursorFree) { clearCursorFree(); pauseGame(); }
     if (player.cab && ['Digit1', 'Digit2', 'Digit3', 'Numpad1', 'Numpad2', 'Numpad3'].includes(e.code)) evSelect(parseInt(e.code.slice(-1), 10) - 1);
   });
-  window.addEventListener('keyup', (e) => { input.keys.delete(e.code); if (e.key === 'Alt' && state === 'play') e.preventDefault(); });
-  window.addEventListener('blur', () => { input.keys.clear(); });
+  window.addEventListener('keyup', (e) => {
+    input.keys.delete(e.code);
+    if (e.key === 'Alt' && state === 'play') e.preventDefault();
+    if (e.code === 'Tab') { e.preventDefault(); if (!isTouch) closeRing(); }
+  });
+  window.addEventListener('blur', () => { input.keys.clear(); if (!isTouch) closeRing(); });
   // マウス
   let dragging = false;
   canvas.addEventListener('mousedown', (e) => {
     if (state !== 'play' || isTouch) return;
+    // リングを開いている間：左クリック＝スロット1・右クリック＝スロット2 にセット
+    if (ring.open) {
+      if (ring.sel && (e.button === 0 || e.button === 2)) assignSlot(ring.sel, e.button === 2 ? 1 : 0);
+      e.preventDefault();
+      return;
+    }
+    // 視点操作中：左クリック＝スロット1・右クリック＝スロット2 のアイテムを使う
+    if (document.pointerLockElement === canvas && (e.button === 0 || e.button === 2) && G.mode === 'tag' && !G.hunter && !mapOpen) {
+      useSlot(e.button === 2 ? 1 : 0);
+      e.preventDefault();
+      return;
+    }
     if (cursorFree) clearCursorFree();   // 画面をクリックしたら視点操作に戻る
     if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
       try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (err) { /* 使えない環境 */ }
@@ -8771,6 +9411,7 @@ function bindInput() {
   window.addEventListener('mouseup', () => { dragging = false; });
   window.addEventListener('mousemove', (e) => {
     if (state !== 'play' || mapOpen) return;
+    if (ring.open && !isTouch) { ringMove(e.movementX || 0, e.movementY || 0); return; }   // リング中は視点を動かさない
     if (document.pointerLockElement === canvas || dragging) {
       input.lookDX += (e.movementX || 0) * 0.0022;
       input.lookDY += (e.movementY || 0) * 0.0022;
@@ -8851,7 +9492,19 @@ function bindInput() {
     if (state === 'play') { if (player.fly) stopFly(); else startFly(); }
     e.preventDefault(); e.stopPropagation();
   });
-  $('btn-lure').addEventListener('pointerdown', (e) => { throwLure(); e.preventDefault(); e.stopPropagation(); });
+  // アイテム：スロット（タップ／クリックで使う）・リングを開くボタン・リングの中
+  for (let i = 0; i < 2; i++) $('slot-' + i).addEventListener('pointerdown', (e) => { if (state === 'play') useSlot(i); e.preventDefault(); e.stopPropagation(); });
+  $('btn-ring').addEventListener('pointerdown', (e) => { if (state === 'play') toggleRing(); e.preventDefault(); e.stopPropagation(); });
+  for (const el of document.querySelectorAll('#item-ring .ring-item')) {
+    el.addEventListener('pointerdown', (e) => {
+      if (state !== 'play') return;
+      if (e.pointerType === 'mouse') assignSlot(el.dataset.k, e.button === 2 ? 1 : 0);
+      else assignSlot(el.dataset.k, ring.target);
+      e.preventDefault(); e.stopPropagation();
+    });
+  }
+  for (const b of document.querySelectorAll('#ring-target button')) b.addEventListener('pointerdown', (e) => { ring.target = parseInt(b.dataset.s, 10) || 0; updateRingSel(); e.preventDefault(); e.stopPropagation(); });
+  $('ring-close').addEventListener('pointerdown', (e) => { closeRing(); e.preventDefault(); e.stopPropagation(); });
   $('minimap-wrap').addEventListener('click', () => toggleMap(true));
   $('btn-pause').addEventListener('click', () => pauseGame());
   $('map-close').addEventListener('click', () => toggleMap(false));
@@ -8859,11 +9512,12 @@ function bindInput() {
   $('act-btn').addEventListener('click', () => doAction());
   for (const b of document.querySelectorAll('#ev-panel button')) b.addEventListener('click', () => evSelect(parseInt(b.dataset.f, 10)));
   $('btn-start').addEventListener('click', () => startGame('tag'));
+  $('btn-hunter').addEventListener('click', () => startGame('hunter'));
   $('btn-explore').addEventListener('click', () => startGame('explore'));
   $('btn-rules').addEventListener('click', () => { showScreen('rules'); refreshRulesUI(); });
-  $('res-retry').addEventListener('click', () => { if (state === 'over') { state = 'title'; startGame(G.mode); } });
+  $('res-retry').addEventListener('click', () => { if (state === 'over') { state = 'title'; startGame(G.startMode || G.mode); } });
   $('res-totitle').addEventListener('click', () => backToTitle());
-  $('pause-retry').addEventListener('click', () => { if (state === 'pause') { state = 'title'; startGame(G.mode); } });
+  $('pause-retry').addEventListener('click', () => { if (state === 'pause') { state = 'title'; startGame(G.startMode || G.mode); } });
   $('btn-help').addEventListener('click', () => { helpFrom = 'title'; showScreen('help'); });
   $('btn-settings').addEventListener('click', () => { settingsFrom = 'title'; openSettings(); });
   $('settings-back').addEventListener('click', () => showScreen(settingsFrom));
@@ -9006,9 +9660,14 @@ function drawMinimap() {
     const k = (S / view) / 0.5;
     drawJailMap(g, (x, z) => [S / 2 + (x - player.x) * k, S / 2 + (z - player.z) * k], (JAIL.r + 1) * k);
   }
-  if (G.reveal && (player.ride ? player.ride.from : player.f) === G.reveal.f) {
+  {
+    // 落ちているアイテム
+    const k = (S / view) / 0.5, mf = player.ride ? player.ride.from : player.f;
+    drawItemsOnMap(g, (x, z) => [S / 2 + (x - player.x) * k, S / 2 + (z - player.z) * k], mf, 4.5, S);
+  }
+  if (G.reveal && (G.reveal.multi || (player.ride ? player.ride.from : player.f) === G.reveal.f)) {
     const k = (S / view) / 0.5;
-    drawRevealMap(g, (x, z) => [S / 2 + (x - player.x) * k, S / 2 + (z - player.z) * k], REVEAL_R * k);
+    drawRevealMap(g, (x, z) => [S / 2 + (x - player.x) * k, S / 2 + (z - player.z) * k], REVEAL_R * k, player.ride ? player.ride.from : player.f);
   }
   // 自分
   const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
@@ -9081,7 +9740,8 @@ function drawBigMap() {
   // ハンターボックス（待機中だけ）
   if (mapFloor === HBOX.f) drawHboxOnMap(g, P, Math.max(8, HBOX.r * sc));
   if (mapFloor === JAIL.f) drawJailMap(g, P, Math.max(9, (JAIL.r + 1) * sc));
-  if (G.reveal && mapFloor === G.reveal.f) drawRevealMap(g, P, Math.max(8, REVEAL_R * sc));
+  drawItemsOnMap(g, P, mapFloor, clamp(sc * 1.4, 3.5, 6));
+  if (G.reveal && (G.reveal.multi || mapFloor === G.reveal.f)) drawRevealMap(g, P, Math.max(8, REVEAL_R * sc), mapFloor);
   // 自分
   const pf = player.ride ? player.ride.from : player.f;
   if (pf === mapFloor && state !== 'title') {
@@ -9099,6 +9759,7 @@ function toggleMap(force) {
   mapOpen = open;
   $('map-overlay').classList.toggle('hidden', !open);
   if (open) {
+    closeRing();
     mapFloor = player.ride ? player.ride.from : player.f;
     input.keys.clear(); input.joyX = 0; input.joyY = 0;
     if (document.pointerLockElement) document.exitPointerLock();
@@ -9259,9 +9920,29 @@ function updateAudio(dt) {
 // 21. 画面の流れ
 // ---------------------------------------------------------
 let pcHintTimer = 0;
+// 鬼になって遊ぶ時のスタート地点（ハンターボックスの中）
+function hunterStartSpot() {
+  for (const rr of [6.6, 8.2, 9.2, 5.8]) for (let k = 0; k < 36; k++) {
+    const an = (k / 36) * Math.PI * 2 + 0.3;
+    const x = HBOX.cx + Math.cos(an) * rr, z = HBOX.cz + Math.sin(an) * rr;
+    if (spotOk(HBOX.f, x, z) && !blockedAt(HBOX.f, x, z, CONFIG.playerRadius + 0.1)) return { f: HBOX.f, x, z, yaw: Math.atan2(-(x - HBOX.cx), -(z - HBOX.cz)) };
+  }
+  const [x, z] = findFree(HBOX.f, HBOX.cx + 8, HBOX.cz);
+  return { f: HBOX.f, x, z, yaw: 0 };
+}
+function refreshTitleRecord() {
+  const parts = [];
+  if (record.plays > 0) parts.push(`これまでの成績：${record.wins}勝 / ${record.plays}回　最長 ${fmtTime(record.best)}`);
+  if (record.hPlays > 0) parts.push(`鬼：${record.hWins}勝 / ${record.hPlays}回`);
+  $('title-record').textContent = parts.join('　');
+}
 function startGame(mode) {
   if (state !== 'title') return;
+  // 'hunter'＝鬼になって遊ぶ（中身は鬼ごっこと同じ流れで、プレイヤーが鬼側）
+  const hunter = mode === 'hunter';
   mode = mode === 'explore' ? 'explore' : 'tag';
+  G.hunter = hunter && mode === 'tag';
+  G.startMode = G.hunter ? 'hunter' : mode;
   audioInit(); audioResume();
   state = 'play';
   showScreen(null);
@@ -9271,7 +9952,12 @@ function startGame(mode) {
   player.fly = false; player.falling = false; clearCursorFree();
   setCrouch(false); player.eye = CONFIG.eyeHeight;
   G.hbox = false;
-  if (mode === 'tag') {
+  if (mode === 'tag' && G.hunter) {
+    // 鬼になって遊ぶ：ハンターボックスの中から、外を向いてスタート
+    const sp = hunterStartSpot();
+    player.f = sp.f; player.x = sp.x; player.z = sp.z; player.y = LEVEL[sp.f];
+    player.yaw = sp.yaw; player.pitch = -0.04;
+  } else if (mode === 'tag') {
     // 鬼ごっこ：ハンターボックス（1Fセンターコート）から遠い所。階もランダム
     const sp = tagStartSpot();
     const [sx, sz] = findFree(sp.f, sp.x, sp.z);
@@ -9289,6 +9975,11 @@ function startGame(mode) {
   gameSetup(mode);
   const tag = mode === 'tag';
   for (const id of ['game-info', 'stamina']) $(id).classList.toggle('hidden', !tag);
+  $('coin-count').classList.toggle('hidden', !!G.hunter);
+  $('hud').classList.toggle('hunter', !!G.hunter);
+  if (G.meshes && G.meshes.mePaint) G.meshes.mePaint(!!G.hunter);
+  closeRing(true); showRescueBar(-1);
+  updateItemHud();
   $('btn-fly').classList.toggle('hidden', tag); $('btn-fly').classList.remove('on');
   $('danger').style.opacity = '0';
   $('oni-dir').classList.add('hidden');
@@ -9298,13 +9989,19 @@ function startGame(mode) {
   $('pc-hint').classList.remove('fade');
   hideBroadcast();
   resetScreenFx();
-  toast(tag ? `鬼ごっこスタート！ ${fmtTime(G.timeTotal)} 逃げ切ろう` : 'センターコート（1F）からスタート', 2.6);
-  if (tag) broadcast(`ハンターは1Fセンターコートで待機中。${G.countTotal}秒後に放出されます`, 5);
+  if (G.hunter) {
+    toast(`あなたは鬼！ ${fmtTime(G.timeTotal)}以内に逃げCPUを全員つかまえよう`, 3);
+    broadcast(`${G.countTotal}秒後に放出。逃げCPU${G.runners.length}人を全員、牢屋に入れよう（ハンター${G.oni.length}体もいっしょ）`, 5);
+  } else {
+    toast(tag ? `鬼ごっこスタート！ ${fmtTime(G.timeTotal)} 逃げ切ろう` : 'センターコート（1F）からスタート', 2.6);
+    if (tag) broadcast(`ハンターは1Fセンターコートで待機中。${G.countTotal}秒後に放出されます`, 5);
+  }
   onResize();
 }
 function pauseGame() {
   if (state !== 'play') return;
   clearCursorFree();
+  closeRing();
   if (mapOpen) toggleMap(false);
   state = 'pause';
   input.keys.clear(); input.joyX = 0; input.joyY = 0;
@@ -9329,7 +10026,12 @@ function backToTitle() {
   hideBroadcast();
   resetScreenFx();
   G.inJail = false; if (G.jailMesh) G.jailMesh.visible = false; $('jail-info').classList.add('hidden');
-  if (G.pickMesh) { G.pick = []; G.lures = []; drawPickups(); }
+  if (G.pickMesh) { G.pick = []; G.lures = []; G.smokes = []; drawPickups(); }
+  closeRing(true); showRescueBar(-1);
+  G.hunter = false; $('hud').classList.remove('hunter');
+  if (G.meshes && G.meshes.mePaint) G.meshes.mePaint(false);
+  $('smoke-fx').style.opacity = '0'; $('smoke-fx').dataset.k = '0';
+  refreshTitleRecord();
   for (const ev of evs) { ev.riders.length = 0; ev.claim = null; ev.service = 0; ev.hold = 0; }
   if (mapOpen) toggleMapForce(false);
   $('danger').style.opacity = '0';
@@ -9380,6 +10082,7 @@ async function boot() {
     scene.environment = RENDER.roomEnv;
     scene.environmentIntensity = 0.8;
   } catch (e) { /* 環境光なしでも動く */ }
+  buildItemUI();
   bindInput(); bindSettings(); bindRules();
   setTouchUI(isTouch);
   onResize();
@@ -9428,7 +10131,8 @@ async function boot() {
   state = 'title';
   const sb = $('btn-start'); sb.disabled = false; sb.textContent = '鬼ごっこスタート';
   $('btn-explore').disabled = false;
-  if (record.plays > 0) $('title-record').textContent = `これまでの成績：${record.wins}勝 / ${record.plays}回　最長 ${fmtTime(record.best)}`;
+  $('btn-hunter').disabled = false;
+  refreshTitleRecord();
   window.__mallReady = true;
   renderer.setAnimationLoop(loop);
 }
@@ -9491,7 +10195,7 @@ window.__mall = {
   start: (mode) => startGame(mode),
   game: {
     G, rules, record, NAV, PORTALS, regionsList, requestPath, navNearest, buildNav, gameEnd, playerNavPos, agentBlocked, navLos,
-    oniStartEv, evDoorOut, oniSetState, evCall, evSelect, startEvent, oniSpd, oniVis, throwLure, JAIL, openJail,
+    oniStartEv, evDoorOut, oniSetState, evCall, evSelect, startEvent, oniSpd, oniVis, throwLure, JAIL, openJail, useItem, useSlot, assignSlot, openRing, closeRing, ring, dropSmoke, smokeBlocks, teleportPlayer, teleportAgent, jailThreat, doRevealHunter, ITEM_DEF, RESCUE_HOLD,
     floorOff, CIN, startFly, stopFly, toggleCursor, doReveal, oniOnReveal, get cursorFree() { return cursorFree; }, pushOutGrid,
     // 確認用：描画せずにAIだけ早送りする（プレイヤーは動かない）
     sim(n, dt) { const t0 = performance.now(); let worst = 0; for (let i = 0; i < n && state === 'play'; i++) { const a = performance.now(); updateElevators(dt); updateGame(dt); worst = Math.max(worst, performance.now() - a); } return { ms: performance.now() - t0, worst }; },

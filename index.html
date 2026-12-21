@@ -43,19 +43,46 @@
     </div>
     <div id="stamina" class="hidden"><div id="stamina-bar"><div id="stamina-fill"></div></div><span>スタミナ</span></div>
     <div id="countdown" class="hidden"></div>
-    <div id="jail-info" class="hidden">牢屋の中 ／ のこり <b id="jail-t">90</b>秒<small>なかまが緑の輪にさわると出られる</small></div>
+    <div id="jail-info" class="hidden">牢屋の中 ／ のこり <b id="jail-t">90</b>秒<small>なかまが緑の輪に4秒ふれると出られる（ハンターが見張っていることも）</small></div>
+    <!-- 救出中（緑の輪に4秒ふれ続ける） -->
+    <div id="rescue-bar" class="hidden"><span>救出中… <b id="rescue-t">4.0</b>秒</span><div class="rb-track"><div id="rescue-fill"></div></div></div>
+    <!-- 煙玉のけむりの中・テレポートの光 -->
+    <div id="smoke-fx"></div>
+    <div id="tele-fx"></div>
     <!-- 館内放送（ハンター放出などのお知らせ） -->
     <div id="broadcast" class="hidden"><span class="bc-label">館内放送</span><span id="bc-text"></span></div>
     <div id="oni-dir" class="hidden"><div id="oni-dir-arrow"></div></div>
     <!-- 位置が鬼に送信された時の演出 -->
     <div id="reveal-fx"></div>
-    <div id="reveal-warn" class="hidden">位置送信まで <b id="reveal-t">5</b></div>
+    <div id="reveal-warn" class="hidden"><span id="reveal-label">位置送信まで</span> <b id="reveal-t">5</b></div>
     <div id="minimap-wrap"><canvas id="minimap" width="300" height="300"></canvas><div id="minimap-n">N</div></div>
     <div id="crosshair"></div>
     <div id="fps" class="hidden">-- fps</div>
     <div id="toast"></div>
     <button id="act-btn" class="hidden" type="button"></button>
-    <button id="btn-lure" class="hidden" type="button">おとり<b id="lure-n">0</b><small class="pc-key">Q</small></button>
+    <!-- アイテムのスロット（PC：左クリック＝1・右クリック＝2で使う／スマホ：タップで使う） -->
+    <div id="item-slots" class="hidden">
+      <button id="slot-0" class="slot empty" type="button"><span class="ico"></span><b class="sn"></b><span class="sname">からっぽ</span><small class="sk"><i class="mouse-l"></i>左クリック</small><small class="sk-t">1</small></button>
+      <button id="slot-1" class="slot empty" type="button"><span class="ico"></span><b class="sn"></b><span class="sname">からっぽ</span><small class="sk"><i class="mouse-r"></i>右クリック</small><small class="sk-t">2</small></button>
+      <button id="btn-ring" type="button">アイテム<b id="btn-ring-n">0</b></button>
+      <div class="slot-hint">Tab長押しでセット</div>
+    </div>
+    <!-- アイテムのリングメニュー（Tab を押している間／スマホは「アイテム」ボタン） -->
+    <div id="item-ring" class="hidden">
+      <div class="ring-bg"></div>
+      <div class="ring-item pos-up" data-k="lure"><span class="ri-ico"></span><span class="ri-name"></span><b class="ri-n">0/2</b><i class="ri-s0">1</i><i class="ri-s1">2</i></div>
+      <div class="ring-item pos-right" data-k="smoke"><span class="ri-ico"></span><span class="ri-name"></span><b class="ri-n">0/2</b><i class="ri-s0">1</i><i class="ri-s1">2</i></div>
+      <div class="ring-item pos-down" data-k="drink"><span class="ri-ico"></span><span class="ri-name"></span><b class="ri-n">0/2</b><i class="ri-s0">1</i><i class="ri-s1">2</i></div>
+      <div class="ring-item pos-left" data-k="tele"><span class="ri-ico"></span><span class="ri-name"></span><b class="ri-n">0/2</b><i class="ri-s0">1</i><i class="ri-s1">2</i></div>
+      <div class="ring-center">
+        <div id="ring-label">アイテム</div>
+        <div id="ring-info"></div>
+        <div class="ring-help pc-only">左クリック → スロット1<br>右クリック → スロット2</div>
+        <div id="ring-target" class="touch-only"><button type="button" data-s="0">1にセット</button><button type="button" data-s="1">2にセット</button></div>
+        <button id="ring-close" class="touch-only" type="button">とじる</button>
+      </div>
+      <div id="ring-cursor"></div>
+    </div>
     <div id="ev-panel" class="hidden">
       <div class="ev-title">エレベーター</div>
       <div class="ev-now" id="ev-now">1F</div>
@@ -77,7 +104,7 @@
       <button id="btn-view" type="button" aria-label="視点切り替え">視点</button>
       <button id="btn-pause" type="button" aria-label="ポーズ">&#10073;&#10073;</button>
     </div>
-    <div id="pc-hint">クリックで視点操作 ／ WASD移動 ／ Shiftダッシュ ／ Eエレベーターを呼ぶ ／ 1・2・3階を選ぶ ／ Cしゃがむ ／ Qおとり ／ F4視点切替 ／ Altカーソル表示 ／ Mマップ ／ Escポーズ ／ 探索モード：Spaceで飛ぶ</div>
+    <div id="pc-hint">クリックで視点操作 ／ WASD移動 ／ Shiftダッシュ ／ Eエレベーターを呼ぶ ／ 1・2・3階を選ぶ ／ Cしゃがむ ／ Tab長押しでアイテムをセット・左右クリックで使う ／ F4視点切替 ／ Altカーソル表示 ／ Mマップ ／ Escポーズ ／ 探索モード：Spaceで飛ぶ</div>
   </div>
 
   <!-- ===== 全体マップ ===== -->
@@ -98,6 +125,7 @@
       <span><i style="background:#f6c46a"></i>トイレ</span>
       <span><i style="background:#ef8a5d"></i>エスカレーター・EV</span>
       <span><i style="background:#9fcbe3"></i>吹き抜け</span>
+      <span><i class="item"></i>アイテム</span>
       <span><i class="me"></i>あなた</span>
     </div>
   </div>
@@ -110,7 +138,7 @@
         <h1>超巨大モール<br>鬼ごっこ</h1>
         <div class="logo-ver">鬼ごっこ版</div>
       </div>
-      <p class="title-desc">約250軒のお店がならぶ3階建ての巨大モール。<br>徘徊する鬼から、制限時間まで逃げ切ろう！<br><small>（アイテム・隠れる機能は今後追加予定）</small></p>
+      <p class="title-desc">約250軒のお店がならぶ3階建ての巨大モール。<br>徘徊する鬼から、制限時間まで逃げ切ろう！<br><small>落ちているアイテムを使いこなそう。鬼になって追いかけることもできる！（隠れる機能は今後追加予定）</small></p>
       <p class="title-record" id="title-record"></p>
       <div id="load-box">
         <div id="load-text">モールを建設中…</div>
@@ -118,6 +146,7 @@
       </div>
       <div class="btn-col">
         <button id="btn-start" class="primary" type="button" disabled>準備中…</button>
+        <button id="btn-hunter" class="hunter" type="button" disabled>鬼になって遊ぶ</button>
         <button id="btn-explore" type="button" disabled>探索モード（鬼なし）</button>
         <button id="btn-rules" type="button">ルール設定</button>
         <button id="btn-help" type="button">操作方法</button>
@@ -179,7 +208,7 @@
       <div class="set-row"><div class="set-label">逃げCPUの人数</div><input id="r-runnerCount" type="range"><span class="set-val wide" id="r-runnerCount-v"></span></div>
       <div class="set-row"><div class="set-label">制限時間</div><input id="r-timeMin" type="range"><span class="set-val wide" id="r-timeMin-v"></span></div>
       <p class="set-note" id="rules-note"></p>
-      <p class="set-note">歩きは秒速4.0m、ダッシュは秒速7.0mです。逃げCPUや鬼が多いほど重くなります。</p>
+      <p class="set-note">歩きは秒速4.0m、ダッシュは秒速7.0mです。逃げCPUや鬼が多いほど重くなります（人数が多い時は、遠くの人の計算を自動で減らします）。鬼は最大30人。鬼になって遊ぶ時は、あなたも1人に数えます（CPUは最大29体）。</p>
       <div class="btn-col">
         <button id="rules-reset" type="button">おすすめに戻す</button>
         <button id="rules-back" class="primary" type="button">もどる</button>
@@ -215,7 +244,8 @@
             <li><b>エレベーターを呼ぶ</b>：E</li>
             <li><b>行き先の階</b>：1／2／3キー</li>
             <li><b>しゃがむ</b>：C</li>
-            <li><b>おとりを投げる</b>：Q</li>
+            <li><b>アイテムをセット</b>：Tab長押し → 左クリック＝スロット1／右クリック＝スロット2</li>
+            <li><b>アイテムを使う</b>：左クリック＝スロット1／右クリック＝スロット2</li>
             <li><b>視点の切り替え</b>：F4</li>
             <li><b>カーソルを出す</b>：Alt（もう一度で戻る）</li>
             <li><b>飛ぶ（探索モード）</b>：Space／2回で着地</li>
@@ -230,14 +260,17 @@
             <li><b>視点</b>：画面の右側をなぞる</li>
             <li><b>ダッシュ</b>：ダッシュボタン（押すと切り替え）</li>
             <li><b>エレベーター</b>：表示されるボタンをタップ</li>
-            <li><b>しゃがむ・おとり</b>：右下のボタン</li>
+            <li><b>しゃがむ</b>：右下のボタン</li>
+            <li><b>アイテム</b>：「アイテム」ボタンでセット、スロットをタップで使う</li>
             <li><b>視点の切り替え</b>：右上の視点ボタン</li>
             <li><b>飛ぶ（探索モード）</b>：飛ぶボタン（もう一度で着地）</li>
             <li><b>マップ</b>：右上のマップボタン</li>
           </ul>
         </div>
       </div>
-      <p class="help-tip"><b>ルール</b>：ハンターは1Fセンターコートで待機していて、30秒後に放出されます（2分後に追加のハンター）。捕まると牢屋へ。なかまが助けに来れば出られますが、来なければゲームオーバー。制限時間まで逃げ切れば勝ち。ダッシュはスタミナを使い、ダッシュの足音はハンターに聞こえます。<b>60秒ごとに、あなたのだいたいの位置がハンターに送信されます</b>（マップの赤い円）。</p>
+      <p class="help-tip"><b>ルール</b>：ハンターは1Fセンターコートで待機していて、30秒後に放出されます（2分後に追加のハンター）。捕まると牢屋へ。なかまが緑の輪に4秒ふれると出られますが、ハンターが見張っていることも。90秒だれも来なければゲームオーバー。制限時間まで逃げ切れば勝ち。ダッシュはスタミナを使い、ダッシュの足音はハンターに聞こえます。<b>90秒ごとに、あなたのだいたいの位置がハンターに送信されます</b>（マップの赤い円）。</p>
+      <p class="help-tip"><b>アイテム</b>（それぞれ2個まで）：<b>おとり</b>＝投げると鳴ってハンターを引きつける／<b>煙玉</b>＝けむりで約8秒ハンターから見えなくなる／<b>スタミナドリンク</b>＝スタミナ満タン／<b>テレポーター</b>＝ランダムな場所へワープ（ハンターの目の前に出ることもあるので注意！）。逃げCPUもアイテムを使います。</p>
+      <p class="help-tip"><b>鬼になって遊ぶ</b>：あなたもハンターの1人。ハンターボックスから放出され、逃げCPUにさわると牢屋へ。制限時間までに全員を牢屋に入れれば勝ち。90秒ごとに逃げCPUの位置がわかります（マップの赤い点）。</p>
       <p class="help-tip">エスカレーターは、緑のランプがついている側から乗れます。鬼もエスカレーターを使います。エレベーターの中も安全ではありません（鬼がボタンを押して開けます）。トイレの個室は将来、隠れ場所になります。</p>
       <div class="btn-col"><button id="help-back" class="primary" type="button">もどる</button></div>
     </div>
