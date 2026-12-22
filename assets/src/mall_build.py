@@ -35,6 +35,10 @@ def adj(name, P, q):
         D = ((P[:, None, :] - P[None, :, :]) ** 2).sum(2) if len(P) < 3000 else None
         if D is not None and len(P) > 5: q = np.median(q[np.argsort(D, 1)[:, :7]], 1)
         return q * (1.9 if name == 'rib' else 1.6)
+    if name == 'barW':                 # 大型店の天井のはりと照明の枠：下からの照り返しだけだと黒く見えるので、天井と同じくらいの明るさにする
+        up = np.zeros(len(P), bool)
+        for f in range(3): up |= np.abs(P[:, 1] - (mall.ceil_y(f) - .035)) < .03
+        q = q.copy(); q[up] = np.maximum(q[up], np.array([.60, .58, .55]))
     return q * 1.9 if name[:3] in ('gar', 'wre', 'cri') else q
 
 

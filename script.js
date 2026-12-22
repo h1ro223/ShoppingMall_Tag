@@ -6794,7 +6794,7 @@ function renderFrame(dt) {
 const PZ = { on: false, ready: false, old: [], group: null, th: {}, files: new Map(), mats: new Map(), tex: new Map(), proto: new Map(), lm: { value: null }, lmTex: {}, env: null, boot: null, steps: null, lod: 0, uK: { value: 1 }, uSky: { value: null }, uDay: { value: 1 }, uRefl: { value: 0 } };
 const PZ_DIR = './assets/plaza/';
 const pzUrl = (n) => (n.startsWith('mall/') ? './assets/' : PZ_DIR) + n;
-const ML = { on: false, old: [], group: null, th: {}, lm: { value: null }, lmTex: {}, env: null, signs: null, lod: 0, grids: [], lowGeo: null, art: {} };      // モール全体のパック（17b）
+const ML = { uK: { value: 1 }, on: false, old: [], group: null, th: {}, lm: { value: null }, lmTex: {}, env: null, signs: null, lod: 0, grids: [], lowGeo: null, art: {} };      // モール全体のパック（17b）
 const PZ_SHOPS = new Set();                       // 差しかえるお店（1F 北側の4店）の番号
 const pzShop = (u) => u.type === 'shop' && u.f === 0 && u.zf === 20 && u.x0 >= 160 && u.x1 <= 210;
 const pzIn = (x, z) => z > 20 && z < 88 && x > 160 && x < 214 && (x > 166 || z < 32);
@@ -6901,7 +6901,7 @@ const PZ_VERT = `
     uniform mat4 uReflMat; varying vec4 vReflUv;
   #endif`;
 const PZ_FRAG = `
-  centroid varying vec4 vPC; centroid varying vec4 vPI; varying vec3 vPW; uniform float uPzK; uniform sampler2D uPzLM;
+  centroid varying vec4 vPC; centroid varying vec4 vPI; varying vec3 vPW; uniform float uPzK; uniform float uMlK; uniform sampler2D uPzLM;
   #ifdef PZ_LM
     centroid varying vec2 vPL;
   #endif
@@ -6943,7 +6943,7 @@ function pzMaterial(kind, lm, mall) {             // mall=モール全体のパ�
           vec3 gv = normalize(vViewPosition), gn = normalize(vNormal); if (dot(gn, gv) < 0.0) gn = -gn;
           float gf = 0.04 + 0.96 * pow(1.0 - clamp(dot(gn, gv), 0.0, 1.0), 5.0);
           vec3 gr = pzBox(inverseTransformDirection(reflect(-gv, gn), viewMatrix));
-          outgoingLight = min(textureCubeUV(envMap, gr, ${mall ? '0.22' : '0.03'}).rgb, vec3(6.0)) * min(1.0, gf * 1.5) + vec3(0.010, 0.016, 0.014);
+          outgoingLight = min(textureCubeUV(envMap, gr, ${mall ? '0.22' : '0.03'}).rgb, vec3(6.0)) * min(1.0, gf * ${mall ? '1.0' : '1.5'}) + vec3(0.010, 0.016, 0.014);
           diffuseColor.a = clamp(gf + 0.07, 0.0, 0.9);
           #include <opaque_fragment>`);
     };
@@ -6970,7 +6970,7 @@ function pzMaterial(kind, lm, mall) {             // mall=モール全体のパ�
     if (sp.alpha) { m.alphaTest = sp.alpha; m.alphaToCoverage = true; }       // 葉の絵のすける部分（ふちはなめらかに）
     if (sp.off) { m.polygonOffset = true; m.polygonOffsetFactor = -sp.off; m.polygonOffsetUnits = -sp.off * 2; }
     m.onBeforeCompile = (sh) => {
-      sh.uniforms.uPzK = PZ.uK; sh.uniforms.uPzLM = mall ? ML.lm : PZ.lm;
+      sh.uniforms.uPzK = PZ.uK; sh.uniforms.uMlK = ML.uK; sh.uniforms.uPzLM = mall ? ML.lm : PZ.lm;
       if (sp.refl) { Object.assign(sh.uniforms, REFL.uni); sh.uniforms.uReflStr = { value: sp.refl }; sh.uniforms.uReflOnP = PZ.uRefl; }
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + PZ_VERT)
         .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
@@ -6993,6 +6993,9 @@ function pzMaterial(kind, lm, mall) {             // mall=モール全体のパ�
           pzL = pzDec(texture2D(uPzLM, vPL).rgb);
         #endif
         pzL *= uPzK * vec3(0.94, 1.0, 1.12);        // 電球色が強くなりすぎないように、少しだけ白へ寄せる
+        #ifdef PZ_M
+          pzL *= 1.0 + (uMlK - 1.0) * smoothstep(30.0, 60.0, distance(vPW.xz, vec2(190.0, 54.0))) / (1.0 + 0.3 * dot(pzL, vec3(0.3, 0.5, 0.2)));      // 広場から離れた所を、テーマに合わせて明るく（広場とのつぎ目は変えない）
+        #endif
         vec3 pV = normalize(vViewPosition), pN = normal;
         float pLum = dot(pzL, vec3(0.3, 0.5, 0.2));
         reflectedLight.indirectDiffuse = pzL * material.diffuseColor;
@@ -7280,6 +7283,7 @@ async function mlPrepare(theme) {
 }
 const mlHas = (theme) => ['all', theme, 'light_' + theme].every((n) => PZ.files.has('mall/' + n)) && !!ML.lmTex[theme];
 function mlApply(theme) {
+  ML.uK.value = theme === 'green' ? 1.6 : 1.12;      // 昼のテーマは、奥の通路とお店の中も明るく
   const ok = PZ.on && mlHas(theme);
   if (ok) {
     if (!ML.group) { ML.group = new THREE.Group(); ML.group.name = 'mall'; scene.add(ML.group); }
