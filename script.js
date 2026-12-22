@@ -6098,25 +6098,32 @@ function blockyGeometry(hunter) {
   g.computeBoundingSphere();
   return g;
 }
+// 歩く時の手足の動き。見た目の材質と、高画質の影づけ(GTAO)の下描きで、同じ計算を使う
+// （下描きだけ直立のままだと、透明の足の影が出る。人じゃない物は aPart が 0 なので、形は変わらない）
+function walkVertex(sh) {
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec2 aPart; attribute vec2 iWalk;')
+    .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+      float cAng = 0.0; float cPy = 0.0;
+      {
+        float grp = aPart.y; float sw = sin(iWalk.x) * iWalk.y;
+        if (grp > 0.5) { cAng = grp < 1.5 ? sw : (grp < 2.5 ? -sw : (grp < 3.5 ? -sw * 0.85 : sw * 0.85)); cPy = grp < 2.5 ? 0.88 : 1.38; }
+        float cc = cos(cAng), ss = sin(cAng);
+        objectNormal = vec3(objectNormal.x, objectNormal.y * cc - objectNormal.z * ss, objectNormal.y * ss + objectNormal.z * cc);
+      }`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+      {
+        float cc = cos(cAng), ss = sin(cAng);
+        vec3 pp = transformed - vec3(0.0, cPy, 0.0);
+        transformed = vec3(pp.x, pp.y * cc - pp.z * ss, pp.y * ss + pp.z * cc) + vec3(0.0, cPy, 0.0);
+      }`);
+}
 function buildPeopleMeshes() {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 });
   mat.onBeforeCompile = (sh) => {
+    walkVertex(sh);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aPart; attribute vec3 iShirt; attribute vec3 iPants; attribute vec3 iSkin; attribute vec3 iHair; attribute vec2 iWalk;')
-      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-        float cAng = 0.0; float cPy = 0.0;
-        {
-          float grp = aPart.y; float sw = sin(iWalk.x) * iWalk.y;
-          if (grp > 0.5) { cAng = grp < 1.5 ? sw : (grp < 2.5 ? -sw : (grp < 3.5 ? -sw * 0.85 : sw * 0.85)); cPy = grp < 2.5 ? 0.88 : 1.38; }
-          float cc = cos(cAng), ss = sin(cAng);
-          objectNormal = vec3(objectNormal.x, objectNormal.y * cc - objectNormal.z * ss, objectNormal.y * ss + objectNormal.z * cc);
-        }`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        {
-          float cc = cos(cAng), ss = sin(cAng);
-          vec3 pp = transformed - vec3(0.0, cPy, 0.0);
-          transformed = vec3(pp.x, pp.y * cc - pp.z * ss, pp.y * ss + pp.z * cc) + vec3(0.0, cPy, 0.0);
-        }`)
+      .replace('#include <common>', '#include <common>\nattribute vec3 iShirt; attribute vec3 iPants; attribute vec3 iSkin; attribute vec3 iHair;')
       .replace('#include <color_vertex>', `#include <color_vertex>
         vec3 pc = aPart.x < 0.5 ? iShirt : (aPart.x < 1.5 ? iPants : (aPart.x < 2.5 ? iSkin : (aPart.x < 3.5 ? iHair : vec3(1.0))));
         vColor.rgb *= pc;`);
@@ -6638,6 +6645,7 @@ function buildComposer() {
     g.setSize(sz.x, sz.y);
     const ov = g.overrideVisibility.bind(g);
     g.overrideVisibility = function () { ov(); this.scene.traverse((o) => { if (o.material && (o.material.transparent || o.material.isMeshBasicMaterial)) o.visible = false; }); };
+    g.normalMaterial.onBeforeCompile = walkVertex;   // 影づけの下描きでも、人の手足を歩くポーズにする
     g.updateGtaoMaterial({ radius: 0.85, distanceExponent: 1.4, thickness: 1.4, distanceFallOff: 1.0, scale: 1.1, samples: q.aoSamples, screenSpaceRadius: false });
     g.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, radiusExponent: 1, rings: 2, samples: 16 });
     g.blendIntensity = 1.0;
