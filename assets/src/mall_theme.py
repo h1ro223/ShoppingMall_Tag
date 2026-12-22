@@ -41,16 +41,17 @@ def ringof(S, nm, src, r, n, extra, R, sz, flat=False):
 
 def protos_x(S, R):
     F = ['firs0', 'firs1']; I = np.eye(3)
+    with S.new('orb'): S.sphere('std', (0, -1, 0), 1, 7, 5, col=0xffffff, rough=.12, metal=1.0)
     def gx(sag):
-        for dx, c, s in ((-.09, RD, .055), (.08, GO, .048), (0, SV, .040), (-.62, GO, .038), (.60, RD, .042)): stamp(S, 'orns', (dx, -sag * (1 - (dx / 1.25) ** 2) - .02, .05), I, s, c)
+        for dx, c, s in ((-.09, RD, .055), (.08, GO, .048), (0, SV, .040), (-.62, GO, .038), (.60, RD, .042)): stamp(S, 'orb', (dx, -sag * (1 - (dx / 1.25) ** 2) - .02, .05), I, s, c)
         stamp(S, 'bow', (-1.25, -.02, .08), I, .24, 0x930e19)
     garland(S, 'garx', F, 40, .34, gx, R, (.72, 1.0))
     def wx(r):
-        for k in range(7): a = k * TAU / 7 + .4; stamp(S, 'orns', (math.cos(a) * r, math.sin(a) * r + .03, .08), I, .07 * r / .5, [RD, GO, SV][k % 3])
+        for k in range(7): a = k * TAU / 7 + .4; stamp(S, 'orb', (math.cos(a) * r, math.sin(a) * r + .03, .08), I, .07 * r / .5, [RD, GO, SV][k % 3])
         stamp(S, 'bow', (0, -r, .11), I, .44, 0x9c101b)
     ringof(S, 'wrex', F, .42, 22, wx, R, (.75, 1.0))
     def cr(r):
-        for k in range(9): a = k * TAU / 9; stamp(S, 'orns', (math.cos(a) * (r + .06), -.05, math.sin(a) * (r + .06)), I, .05, [RD, GO, SV][k % 3])
+        for k in range(9): a = k * TAU / 9; stamp(S, 'orb', (math.cos(a) * (r + .06), -.05, math.sin(a) * (r + .06)), I, .05, [RD, GO, SV][k % 3])
     ringof(S, 'crix', F, .48, 20, cr, R, (.75, 1.0), True)
 
 
@@ -137,7 +138,7 @@ def misc(S, g, R):
     for u in L['shops']:                       # 店の看板のわきのリース
         if u['plaza'] or u['x1'] - u['x0'] < 6: continue
         f = u['f']; H = ceil_y(f) - LEVEL[f]; z = u['zf'] - u['s'] * .12; W = u['x1'] - u['x0']; q = .46
-        for sg in (-1, 1): x = (u['x0'] + u['x1']) / 2 + sg * (W / 2 - q); S.chunk = ck('i', f, x, u['zf']); S.inst('wre' + w, x, LEVEL[f] + 3.2 + (H - 3.2) * .5, z, 0 if u['s'] < 0 else math.pi, .72, tint=(1, 1, 1))
+        for sg in (-1, 1): x = (u['x0'] + u['x1']) / 2 + sg * (W / 2 - q); S.chunk = ck('g', f, x, u['zf']); S.inst('wre' + w, x, LEVEL[f] + 3.2 + (H - 3.2) * .5, z, 0 if u['s'] < 0 else math.pi, .72, tint=(1, 1, 1))
     for f in range(3):                         # 旗
         yc = ceil_y(f); P = [(88, 36, SQ, SQ), (98, 50, SQ, SQ), (110, 62, SQ, SQ), (126, 82, SQ, SQ), *((x, z, 0, 1) for x, z in ((384.5, 40), (399.5, 40), (384.5, 54), (399.5, 60), (384.5, 74), (399.5, 80)) if f < 2)]
         for i, (x, z, nx, nz) in enumerate(P):

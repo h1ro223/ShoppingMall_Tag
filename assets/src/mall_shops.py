@@ -114,7 +114,8 @@ def decor(S, u, a, b, Z, D, y, wc):
 def fx(S, u):
     """什器：形はゲーム側で作るので、ここでは影と照り返しのためだけに置く"""
     S.mode = 'bk'; S.chunk = 'fx'
-    for x0, y0, z0, x1, y1, z1, c in u['fx']: S.box('std', x0, y0, z0, x1, y1, z1, col=0x9a8f86 if c < 0 else c, rough=.8, skip='b')
+    Y = LEVEL[u['f']]
+    for x0, y0, z0, x1, y1, z1, c in u['fx']: S.box('std', x0, Y + y0, z0, x1, Y + y1, z1, col=0x9a8f86 if c < 0 else c, rough=.8, skip='b')
     S.mode = 'vx'
 
 
@@ -142,7 +143,7 @@ def wc(S, w):
         for j in range(m): x = a + (b - a) * (i + .5) / 3; d = .8 + (D - 1.4) * (j + .5) / m; S.inst('dl', x, y + 2.8, Z(d)); S.light('area', (x, y + 2.7, Z(d)), 62, (1, .95, .88), .5, size2=.5)
 
 
-FLOOR = dict(books=('plank', 0xe8d6bb, 1.0), game=('fabric', 0x3a2f5c, .4), cinema=('fabric', 0x6a1e2a, .4), super=('tile', 0xf6f4f0, 1 / 2.4), food=('tile', 0xffffff, 1 / 2.4), elec=('tile', 0xe9ebee, 1 / 2.4))
+FLOOR = dict(books=('plank', 0xe8d6bb, 1.0), game=('gcar', 0xffffff, 1 / 2.4), cinema=('fabric', 0x6a1e2a, .4), super=('tile', 0xf6f4f0, 1 / 2.4), food=('tile', 0xffffff, 1 / 2.4), elec=('tile', 0xe9ebee, 1 / 2.4))
 
 
 def anchor(S, u):

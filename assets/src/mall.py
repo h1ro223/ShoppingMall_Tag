@@ -15,7 +15,7 @@ RUNGS = L['rungs']
 
 
 def cx(x): return '%x' % max(0, min(12, int((x - 30) // 40)))
-CG = dict(s=3, a=2, g=2, l=2, i=2, h=2)      # 大きくまとめる種類（描く回数を減らす）
+CG = dict(s=3, a=2, l=2, i=2, h=2)      # 大きくまとめる種類（描く回数を減らす）
 
 
 def ck(k, f, x, z): return f'{k}{f}{int(cx(x), 16) // CG.get(k, 1):x}{0 if z < 54 else 1}'
@@ -311,7 +311,7 @@ def walls(S):
         for a, b in gap: wall(S, f, (403.90, a), (403.90, b), (-1, 0), k=int(a) + f, ribs=b - a > 3, post=b - a > 3)
         wall(S, f, (117 - .10, 32), (117 - .10, 50), (-1, 0), k=f + 1, mural=(9, 7, f + 2)); wall(S, f, (140 - .10, 58), (140 - .10, 76), (-1, 0), k=f + 5, mural=(9, 7, f))
         wall(S, f, (116.36, 50), (123.64, 58), (-.7387, .6739), k=f, mural=(5.4, 5.6, f + 1)); wall(S, f, (70.10, 31), (70.10, 38.0), (1, 0), k=f + 6); wall(S, f, (70.10, 20.02), (70.10, 21), (1, 0), ribs=False, post=False)
-        wall(S, f, (123.64, 58.05), (140, 58.05), (0, 1), ribs=False, post=False); wall(S, f, (116.36, 49.95), (117, 49.95), (0, -1), ribs=False, post=False)
+        wall(S, f, (123.64, 58.05), (140, 58.05), (0, 1), k=f + 3, post=False); wall(S, f, (116.36, 49.95), (117, 49.95), (0, -1), ribs=False, post=False)
         # 北東のエレベーターホール・東の休けい所
         wall(S, f, (392.10, .1), (392.10, 20), (1, 0), k=f + 5); wall(S, f, (403.90, .1), (403.90, 20.02), (-1, 0), k=f + 2); wall(S, f, (392.1, .1), (403.9, .1), (0, 1), k=f, post=False)
         if f < 2: wall(S, f, (380.10, 88), (380.10, 107.9), (1, 0), k=f + 1)

@@ -6887,7 +6887,7 @@ function pzImg(url, srgb, repeat, half) {
 const PZ_SPEC = {          // tex=画像 s=画像の細かさ rough=ざらつきの倍率 refl=床の映り込み n=でこぼこの強さ
   std: {}, tile: { tex: 'tile', refl: 1, n: 0.5 }, stone: { tex: 'stone', refl: 1, n: 0.3 }, oak: { tex: 'oak', n: 0.6 }, plank: { tex: 'plank', s: 1 / 2, refl: 0.6, n: 0.6 }, fabric: { tex: 'fabric', s: 3, n: 1 },
   prod: { tex: 'prod', plain: 1 }, art: { tex: 'art', plain: 1, off: 1 }, leaf: { tex: 'leaf', plain: 1, cut: 1 }, needle: { tex: 'fir', plain: 1, cut: 1, alpha: 0.42 }, cut: { cut: 1 }, step: { step: 1 }, poster: { poster: 1 }, artg: { tex: 'art', plain: 1, glow: 1 },
-  fprod: { own: 'prod' }, fprodC: { own: 'prodC', cut: 1, alpha: 0.5 }, lane: { tex: 'plank', s: 1 / 2, refl: 0.6, n: 0.6, off: 2 }, carp: { tex: 'carpet', s: 2, n: 0.8, off: 2 }, band: { tex: 'stone', refl: 1, n: 0.3, off: 1 }, trim: { refl: 0.6, off: 3 },      // 床の帯・じゅうたん（off=手前に寄せる強さ）
+  fprod: { own: 'prod' }, gcar: { own: 'carpetA' }, fprodC: { own: 'prodC', cut: 1, alpha: 0.5 }, lane: { tex: 'plank', s: 1 / 2, refl: 0.6, n: 0.6, off: 2 }, carp: { tex: 'carpet', s: 2, n: 0.8, off: 2 }, band: { tex: 'stone', refl: 1, n: 0.3, off: 1 }, trim: { refl: 0.6, off: 3 },      // 床の帯・じゅうたん（off=手前に寄せる強さ）
 };
 const PZ_VERT = `
   attribute vec4 aCol; attribute vec4 aIrr; centroid varying vec4 vPC; centroid varying vec4 vPI; varying vec3 vPW;
@@ -7327,7 +7327,8 @@ function mlSigns(info) {
 }
 
 // 見ている場所から遠い物・ちがう階の物を減らす。区画の名前の1文字目＝種類、2文字目＝階
-const ML_FAR = { a: [999, 95], c: [999, 95], b: [200, 60], s: [190, 80], l: [130, 60], d: [24, 13], i: [52, 34], p: [75, 45], g: [90, 70], h: [170, 170], r: [999, 95] };       // [同じ階, ちがう階] の見える距離
+const ML_FAR = { a: [999, 95], c: [999, 95], b: [200, 60], s: [190, 80], l: [130, 60], d: [24, 13], i: [44, 26], p: [75, 45], g: [84, 60], w: [56, 34], h: [170, 170], r: [999, 95] };       // [同じ階, ちがう階] の見える距離
+const ML_UP = /^(tile|plank|carp|trim|band|fabric|gcar|lane|stone)$/;      // 上を向いた平らな面（床）の材質
 const ML_K = { low: 0.5, mid: 0.78, high: 1 };
 function mlLod(dt) {
   if (!ML.on || (ML.lod -= dt) > 0) return;
@@ -7335,16 +7336,17 @@ function mlLod(dt) {
   const c = camera.position, k = ML_K[settings.quality] || 1, cf = c.y > LEVEL[2] - 0.6 ? 2 : c.y > LEVEL[1] - 0.6 ? 1 : 0;
   for (const p of ['all', settings.theme]) if (ML.th[p]) for (const m of ML.th[p].children) {
     let q = m.userData.q;
-    if (!q) { m.updateWorldMatrix(false, false); const s = (m.boundingSphere || m.geometry.boundingSphere).clone(); if (!m.userData.inst) s.applyMatrix4(m.matrix); const h = m.userData.h, r = m.userData.inst ? null : [h.o[0], h.o[2], h.hi[0], h.hi[2]]; q = m.userData.q = { far: ML_FAR[m.userData.c[0]] || ML_FAR.a, f: +m.userData.c[1], x: s.center.x, z: s.center.z, r: s.radius, b: r, leaf: /^(gar|wre|cri)/.test(m.userData.p || '') && m.material.alphaTest > 0 }; }
+    if (!q) { m.updateWorldMatrix(false, false); const s = (m.boundingSphere || m.geometry.boundingSphere).clone(); if (!m.userData.inst) s.applyMatrix4(m.matrix); const h = m.userData.h, r = m.userData.inst ? null : [h.o[0], h.o[2], h.hi[0], h.hi[2]]; q = m.userData.q = { far: /^wre/.test(m.userData.p || '') ? ML_FAR.w : ML_FAR[m.userData.c[0]] || ML_FAR.a, f: +m.userData.c[1], x: s.center.x, z: s.center.z, r: s.radius, b: r, leaf: /^(gar|wre|cri)/.test(m.userData.p || '') && m.material.alphaTest > 0, l2: m.layers.isEnabled(2), up: r && h.hi[1] - h.o[1] < 0.2 && ML_UP.test(h.m) ? h.o[1] : 99, dn: r ? m.userData.c[0] === 'c' && h.hi[1] - h.o[1] < 0.6 ? h.hi[1] : 99 : /^(dl|sens|vent|spk|slat)$/.test(m.userData.p) ? (LEVEL[+m.userData.c[1] + 1] || 99) - 0.4 : 99 }; }
     const d = q.b ? Math.hypot(Math.max(q.b[0] - c.x, 0, c.x - q.b[2]), Math.max(q.b[1] - c.z, 0, c.z - q.b[3])) : Math.max(0, Math.hypot(q.x - c.x, q.z - c.z) - q.r), far = q.far[q.f === cf ? 0 : 1];
-    m.visible = d < (far > 900 ? far : far * k);
-    if (q.leaf) { const n = m.geometry.index.count, r = (d < 9 ? 1 : d < 26 ? 0.55 : 0.3) * (settings.quality === 'low' ? 0.6 : 1); m.geometry.setDrawRange(0, Math.floor(n * r / 3) * 3); }      // 葉の飾りは、遠いほど葉の数を減らす
+    m.visible = d < (far > 900 ? far : far * k) && !(q.up < 99 && c.y < q.up - 0.05) && c.y < q.dn;      // 上の階の床の表と、下の階の天井の裏側は見えないので描かない
+    if (q.l2) { if (settings.quality !== 'mid' || (d < 30 && q.f === cf)) m.layers.enable(2); else m.layers.disable(2); }      // 画質「中」の床の映り込みは、近くの物だけ
+    if (q.leaf) { const n = m.geometry.index.count, r = (d < 6 * k ? 1 : d < 24 * k ? 0.5 : 0.26) * (settings.quality === 'low' ? 0.6 : 1); m.geometry.setDrawRange(0, Math.floor(n * r / 3) * 3); }      // 葉の飾りは、遠いほど葉の数を減らす
   }
   // 店の商品：近い時だけ細かい形、遠い時は同じ大きさの箱
   const dn = ML_ITEM[settings.quality] || ML_ITEM.mid;
   for (const g of interiorLoaded.values()) { const q = g.userData.items; if (!q) continue; for (const e of q) { const d = Math.hypot(Math.max(e.r[0] - c.x, 0, c.x - e.r[2]), Math.max(e.r[1] - c.z, 0, c.z - e.r[3])); const hi = d < dn[0]; for (const m of e.hi) m.visible = hi; if (e.lo) e.lo.visible = !hi && d < dn[1]; } }
 }
-const ML_ITEM = { low: [3.5, 22], mid: [6, 36], high: [10, 60] };       // 商品を細かく描く距離・箱で描く距離
+const ML_ITEM = { low: [1.5, 20], mid: [3, 32], high: [8, 60] };       // 商品を細かく描く距離・箱で描く距離
 
 // ---------------------------------------------------------
 // 17c. 店の中（モール全体のパックがある時）：什器の材質を広場の店と同じ物にして、棚と商品を立体にする
@@ -7414,7 +7416,7 @@ function mlInterior(u) {
   const cells = new Map();          // 場所ごとに分けて、近い所だけ細かく描く
   const put = (n, x, y, z, yaw, tint, k = 1, sc = 1, up = 0.35, pitch = 0) => {
     if (!PZ.proto.has(n)) return;
-    const key = Math.floor(x / 12) + '_' + Math.floor(z / 12); let c = cells.get(key); if (!c) cells.set(key, c = new Map());
+    const key = Math.floor(x / 8) + '_' + Math.floor(z / 8); let c = cells.get(key); if (!c) cells.set(key, c = new Map());
     let a = c.get(n); if (!a) c.set(n, a = []);
     mlIrr(gr, x, z, up, E); a.push(x, Y + y, z, yaw, sc, tint, E[0] * k, E[1] * k, E[2] * k, pitch);
   };
