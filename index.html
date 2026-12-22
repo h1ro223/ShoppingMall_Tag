@@ -20,7 +20,16 @@
 }
 </script>
 </head>
-<body>
+<body data-theme="xmas" class="loading">
+<script>
+  // 前に選んだ館内テーマの色を、読み込み画面から使う（こわれたデータの時はクリスマス）
+  (function () {
+    try {
+      var s = JSON.parse(localStorage.getItem('megaMallTag.settings.v1') || '{}');
+      if (s && s.theme === 'green') document.body.setAttribute('data-theme', 'green');
+    } catch (e) {}
+  })();
+</script>
 <div id="app">
   <canvas id="game" aria-label="ゲーム画面"></canvas>
   <div id="vignette"></div>
@@ -35,31 +44,39 @@
       <div id="floor-badge">1F</div>
       <div id="loc-name">センターコート</div>
     </div>
-    <!-- 鬼ごっこの情報（のこり時間・逃げている人数） -->
-    <div id="game-info" class="hidden">
-      <div id="timer">10:00</div>
-      <div id="left-count">逃げCPU <b id="left-n">20</b>人</div>
-      <div id="coin-count">コイン <b id="coin-n">0</b>枚</div>
+    <!-- 画面の上まん中：スコアボードとお知らせ（たてに並ぶので重ならない） -->
+    <div id="hud-center">
+      <!-- 鬼ごっこの情報（のこり時間・逃げている人数） -->
+      <div id="game-info" class="hidden">
+        <div id="timer">10:00</div>
+        <div id="left-count">逃げCPU <b id="left-n">20</b>人</div>
+        <div id="coin-count">コイン <b id="coin-n">0</b>枚</div>
+      </div>
+      <div id="countdown" class="hidden"></div>
+      <div id="jail-info" class="hidden">牢屋の中 ／ のこり <b id="jail-t">90</b>秒<small>なかまが緑の輪に4秒ふれると出られる（ハンターが見張っていることも）</small></div>
+      <div id="reveal-warn" class="hidden"><span id="reveal-label">位置送信まで</span> <b id="reveal-t">5</b></div>
+      <!-- 館内放送（ハンター放出などのお知らせ） -->
+      <div id="broadcast" class="hidden"><span class="bc-label">館内放送</span><span id="bc-text"></span></div>
     </div>
-    <div id="stamina" class="hidden"><div id="stamina-bar"><div id="stamina-fill"></div></div><span>スタミナ</span></div>
-    <div id="countdown" class="hidden"></div>
-    <div id="jail-info" class="hidden">牢屋の中 ／ のこり <b id="jail-t">90</b>秒<small>なかまが緑の輪に4秒ふれると出られる（ハンターが見張っていることも）</small></div>
+    <!-- 画面の下まん中：エレベーターのボタン・ひとことメッセージ・スタミナ -->
+    <div id="hud-bottom">
+      <button id="act-btn" class="hidden" type="button"></button>
+      <div id="toast"></div>
+      <div id="stamina" class="hidden"><div id="stamina-bar"><div id="stamina-fill"></div></div><span>スタミナ</span></div>
+    </div>
+    <!-- 「鬼ごっこスタート！」「ハンター放出！」の大きな帯 -->
+    <div id="splash" class="hidden"><div class="sp-band"><b id="splash-main"></b><span id="splash-sub"></span></div></div>
     <!-- 救出中（緑の輪に4秒ふれ続ける） -->
     <div id="rescue-bar" class="hidden"><span>救出中… <b id="rescue-t">4.0</b>秒</span><div class="rb-track"><div id="rescue-fill"></div></div></div>
     <!-- 煙玉のけむりの中・テレポートの光 -->
     <div id="smoke-fx"></div>
     <div id="tele-fx"></div>
-    <!-- 館内放送（ハンター放出などのお知らせ） -->
-    <div id="broadcast" class="hidden"><span class="bc-label">館内放送</span><span id="bc-text"></span></div>
     <div id="oni-dir" class="hidden"><div id="oni-dir-arrow"></div></div>
     <!-- 位置が鬼に送信された時の演出 -->
     <div id="reveal-fx"></div>
-    <div id="reveal-warn" class="hidden"><span id="reveal-label">位置送信まで</span> <b id="reveal-t">5</b></div>
     <div id="minimap-wrap"><canvas id="minimap" width="300" height="300"></canvas><div id="minimap-n">N</div></div>
     <div id="crosshair"></div>
     <div id="fps" class="hidden">-- fps</div>
-    <div id="toast"></div>
-    <button id="act-btn" class="hidden" type="button"></button>
     <!-- アイテムのスロット（PC：左クリック＝1・右クリック＝2で使う／スマホ：タップで使う） -->
     <div id="item-slots" class="hidden">
       <button id="slot-0" class="slot empty" type="button"><span class="ico"></span><b class="sn"></b><span class="sname">からっぽ</span><small class="sk"><i class="mouse-l"></i>左クリック</small><small class="sk-t">1</small></button>
@@ -104,7 +121,22 @@
       <button id="btn-view" type="button" aria-label="視点切り替え">視点</button>
       <button id="btn-pause" type="button" aria-label="ポーズ">&#10073;&#10073;</button>
     </div>
-    <div id="pc-hint">クリックで視点操作 ／ WASD移動 ／ Shiftダッシュ ／ Eエレベーターを呼ぶ ／ 1・2・3階を選ぶ ／ Cしゃがむ ／ Tab長押しでアイテムをセット・左右クリックで使う ／ F4視点切替 ／ Altカーソル表示 ／ Mマップ ／ Escポーズ ／ 探索モード：Spaceで飛ぶ</div>
+    <!-- PCの操作ヒント（左下。はじめの9秒だけ出る） -->
+    <div id="pc-hint">
+      <div><kbd>クリック</kbd>視点操作</div>
+      <div><kbd>WASD</kbd>移動</div>
+      <div><kbd>Shift</kbd>ダッシュ</div>
+      <div><kbd>C</kbd>しゃがむ</div>
+      <div><kbd>E</kbd>エレベーターを呼ぶ</div>
+      <div><kbd>1・2・3</kbd>階を選ぶ</div>
+      <div><kbd>Tab</kbd>長押しでアイテムをセット</div>
+      <div><kbd>左右クリック</kbd>アイテムを使う</div>
+      <div><kbd>F4</kbd>視点切替</div>
+      <div><kbd>Alt</kbd>カーソル表示</div>
+      <div><kbd>M</kbd>マップ</div>
+      <div><kbd>Esc</kbd>ポーズ</div>
+      <div class="wide"><kbd>Space</kbd>飛ぶ（探索モード）</div>
+    </div>
   </div>
 
   <!-- ===== 全体マップ ===== -->
@@ -130,164 +162,227 @@
     </div>
   </div>
 
+  <!-- ===== お店のシャッター（読み込み中・テーマの模様がえ） ===== -->
+  <div id="shutter"><div class="sh-slats"></div><div class="sh-sign"><b id="sh-text">開店準備中</b></div></div>
+
   <!-- ===== タイトル ===== -->
   <div id="title" class="screen">
-    <div class="panel title-panel">
+    <div id="title-garland" aria-hidden="true"></div>
+    <div class="title-panel">
       <div class="logo">
         <div class="logo-sub">MEGA MALL TAG</div>
-        <h1>超巨大モール<br>鬼ごっこ</h1>
+        <h1 aria-label="超巨大モール鬼ごっこ">
+          <span class="lg1" data-t="超巨大モール">超巨大モール</span>
+          <span class="lg2">
+            <i class="oni" data-t="鬼">鬼
+              <svg class="hat" viewBox="0 0 100 70" aria-hidden="true"><path d="M14 56C20 22 44 4 70 10c14 3 20 14 19 26-8-9-16-12-23-8 8 8 13 18 15 28z" fill="#d7263d"/><rect x="6" y="50" width="82" height="16" rx="8" fill="#fff"/><circle cx="88" cy="38" r="9" fill="#fff"/></svg>
+              <svg class="horn" viewBox="0 0 100 40" aria-hidden="true"><path d="M20 38C16 24 18 12 26 2c6 10 10 22 10 36z" fill="#ffc53d"/><path d="M80 38c4-14 2-26-6-36-6 10-10 22-10 36z" fill="#ffc53d"/></svg>
+            </i><i data-t="ご">ご</i><i data-t="っ">っ</i><i data-t="こ">こ</i>
+          </span>
+        </h1>
         <div class="logo-ver">鬼ごっこ版</div>
       </div>
       <p class="title-desc">約250軒のお店がならぶ3階建ての巨大モール。<br>徘徊する鬼から、制限時間まで逃げ切ろう！<br><small>落ちているアイテムを使いこなそう。鬼になって追いかけることもできる！（隠れる機能は今後追加予定）</small></p>
       <p class="title-record" id="title-record"></p>
+      <!-- 館内のテーマ（クリスマス／おしゃれモール） -->
+      <div class="theme-pick" role="group" aria-label="館内のテーマ">
+        <span class="tp-label">館内のテーマ</span>
+        <div class="tp-btns">
+          <button type="button" data-theme-pick="xmas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l5 7h-3l4 6h-3l4 5H5l4-5H6l4-6H7z" fill="#1f9d61"/><rect x="10.5" y="20" width="3" height="3" fill="#8a5a36"/><circle cx="12" cy="3" r="2" fill="#ffc53d"/><circle cx="10" cy="13" r="1.3" fill="#ff5a4a"/><circle cx="14.4" cy="17" r="1.3" fill="#ffc53d"/></svg>クリスマス</button>
+          <button type="button" data-theme-pick="green"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20C3 10 9 3 21 3c0 11-6 18-15 16z" fill="#35a96b"/><path d="M4 21C8 14 12 10 17 7" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>おしゃれモール</button>
+        </div>
+      </div>
       <div id="load-box">
         <div id="load-text">モールを建設中…</div>
         <div id="load-bar"><div id="load-fill"></div></div>
       </div>
-      <div class="btn-col">
-        <button id="btn-start" class="primary" type="button" disabled>準備中…</button>
-        <button id="btn-hunter" class="hunter" type="button" disabled>鬼になって遊ぶ</button>
-        <button id="btn-explore" type="button" disabled>探索モード（鬼なし）</button>
+      <!-- 遊びかたを選ぶ（3軒のお店） -->
+      <div class="modes">
+        <button id="btn-start" class="shop-card main" type="button" disabled>
+          <span class="aw"></span>
+          <span class="shop-ico"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="30" cy="8" r="5" fill="currentColor"/><path d="M13 19l9-5 8 4-5 10 8 5v11M25 28l-6 7-10 1M30 19l4 6 7 1" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="shop-txt"><b class="shop-name" id="start-name">準備中…</b><small id="start-sub">ハンターから逃げきれ！</small></span>
+        </button>
+        <button id="btn-hunter" class="shop-card hunter" type="button" disabled>
+          <span class="aw"></span>
+          <span class="shop-ico"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 17C6 12 6 7 8 3c5 2 8 5 9 9M38 17c4-5 4-10 2-14-5 2-8 5-9 9" fill="#ffc53d"/><path d="M24 10c10 0 16 7 16 16 0 11-8 19-16 19S8 37 8 26c0-9 6-16 16-16z" fill="currentColor"/><path d="M14 24l8 4M34 24l-8 4" stroke="#1b1014" stroke-width="3" stroke-linecap="round"/><path d="M16 35c5-3 11-3 16 0l-2 3-2-2-2 3-2-3-2 3-2-3-2 2z" fill="#fff"/></svg></span>
+          <span class="shop-txt"><b class="shop-name">鬼になって遊ぶ</b><small>全員つかまえろ！</small></span>
+        </button>
+        <button id="btn-explore" class="shop-card explore" type="button" disabled>
+          <span class="aw"></span>
+          <span class="shop-ico"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 17h32l-3 27H11z" fill="currentColor"/><path d="M16 21v-7a8 8 0 0 1 16 0v7" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path d="M17 29c4 5 10 5 14 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg></span>
+          <span class="shop-txt"><b class="shop-name">探索モード<span class="sn-sub">（鬼なし）</span></b><small>のんびり館内さんぽ</small></span>
+        </button>
+      </div>
+      <div class="subs">
         <button id="btn-rules" type="button">ルール設定</button>
         <button id="btn-help" type="button">操作方法</button>
         <button id="btn-settings" type="button">設定</button>
       </div>
-      <div class="credit">
-        made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro/ヒロ</a>
+      <div class="title-foot">
+        <p class="disclaimer">※このサイトは非公式のファンメイド作品です。店名はすべて架空のパロディで、実在の企業・店舗・ブランドとは関係ありません。登場する名称に似た実在の名称は、各社の商標または登録商標です。</p>
+        <div class="credit">
+          made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro/ヒロ</a>
+        </div>
       </div>
-      <p class="disclaimer">※このサイトは非公式のファンメイド作品です。店名はすべて架空のパロディで、実在の企業・店舗・ブランドとは関係ありません。登場する名称に似た実在の名称は、各社の商標または登録商標です。</p>
     </div>
   </div>
 
   <!-- ===== 設定 ===== -->
   <div id="settings" class="screen hidden">
-    <div class="panel">
-      <h2>設定</h2>
-      <div class="set-row">
-        <div class="set-label">画質</div>
-        <div class="seg" id="set-quality">
-          <button type="button" data-v="low">低</button>
-          <button type="button" data-v="mid">中</button>
-          <button type="button" data-v="high">高</button>
+    <div class="panel wide">
+      <div class="aw"></div>
+      <div class="panel-head"><h2>設定</h2><button id="settings-back" class="head-btn" type="button">もどる</button></div>
+      <div class="set-grid">
+        <div class="set-row full">
+          <div class="set-label">館内のテーマ</div>
+          <div class="seg" id="set-theme">
+            <button type="button" data-theme-pick="xmas">クリスマス</button>
+            <button type="button" data-theme-pick="green">おしゃれモール</button>
+          </div>
+        </div>
+        <div class="set-row full">
+          <div class="set-label">画質</div>
+          <div class="seg" id="set-quality">
+            <button type="button" data-v="low">低</button>
+            <button type="button" data-v="mid">中</button>
+            <button type="button" data-v="high">高</button>
+          </div>
+        </div>
+        <p class="set-note full" id="quality-note"></p>
+        <div class="set-row">
+          <div class="set-label">視点の感度</div>
+          <input id="set-sens" type="range" min="0.3" max="2.5" step="0.1" aria-label="視点の感度">
+          <span class="set-val" id="set-sens-v">1.0</span>
+        </div>
+        <div class="set-row">
+          <div class="set-label">音量</div>
+          <input id="set-vol" type="range" min="0" max="1" step="0.05" aria-label="音量">
+          <span class="set-val" id="set-vol-v">70</span>
+        </div>
+        <div class="set-row">
+          <div class="set-label">上下の視点を反転</div>
+          <div class="seg" id="set-invert">
+            <button type="button" data-v="0">しない</button>
+            <button type="button" data-v="1">する</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-label">FPS表示</div>
+          <div class="seg" id="set-fps">
+            <button type="button" data-v="0">なし</button>
+            <button type="button" data-v="1">あり</button>
+          </div>
         </div>
       </div>
-      <p class="set-note" id="quality-note"></p>
-      <div class="set-row">
-        <div class="set-label">視点の感度</div>
-        <input id="set-sens" type="range" min="0.3" max="2.5" step="0.1">
-        <span class="set-val" id="set-sens-v">1.0</span>
-      </div>
-      <div class="set-row">
-        <div class="set-label">音量</div>
-        <input id="set-vol" type="range" min="0" max="1" step="0.05">
-        <span class="set-val" id="set-vol-v">70</span>
-      </div>
-      <div class="set-row">
-        <div class="set-label">上下の視点を反転</div>
-        <div class="seg" id="set-invert">
-          <button type="button" data-v="0">しない</button>
-          <button type="button" data-v="1">する</button>
-        </div>
-      </div>
-      <div class="set-row">
-        <div class="set-label">FPS表示</div>
-        <div class="seg" id="set-fps">
-          <button type="button" data-v="0">なし</button>
-          <button type="button" data-v="1">あり</button>
-        </div>
-      </div>
-      <div class="btn-col"><button id="settings-back" class="primary" type="button">もどる</button></div>
     </div>
   </div>
 
   <!-- ===== ルール設定 ===== -->
   <div id="rules" class="screen hidden">
-    <div class="panel">
-      <h2>ルール設定</h2>
-      <div class="set-row"><div class="set-label">鬼の人数</div><input id="r-oniCount" type="range"><span class="set-val wide" id="r-oniCount-v"></span></div>
-      <div class="set-row"><div class="set-label">逃げCPUの人数</div><input id="r-runnerCount" type="range"><span class="set-val wide" id="r-runnerCount-v"></span></div>
-      <div class="set-row"><div class="set-label">制限時間</div><input id="r-timeMin" type="range"><span class="set-val wide" id="r-timeMin-v"></span></div>
-      <p class="set-note" id="rules-note"></p>
-      <p class="set-note">歩きは秒速4.0m、ダッシュは秒速7.0mです。逃げCPUや鬼が多いほど重くなります（人数が多い時は、遠くの人の計算を自動で減らします）。鬼は最大30人。鬼になって遊ぶ時は、あなたも1人に数えます（CPUは最大29体）。</p>
-      <div class="btn-col">
-        <button id="rules-reset" type="button">おすすめに戻す</button>
-        <button id="rules-back" class="primary" type="button">もどる</button>
+    <div class="panel wide">
+      <div class="aw"></div>
+      <div class="panel-head"><h2>ルール設定</h2><button id="rules-reset" class="head-btn sub" type="button">おすすめに戻す</button><button id="rules-back" class="head-btn" type="button">もどる</button></div>
+      <div class="rule-grid">
+        <div class="rule-card"><div class="set-label">鬼の人数</div><span class="set-val wide" id="r-oniCount-v"></span><input id="r-oniCount" type="range" aria-label="鬼の人数"></div>
+        <div class="rule-card"><div class="set-label">逃げCPUの人数</div><span class="set-val wide" id="r-runnerCount-v"></span><input id="r-runnerCount" type="range" aria-label="逃げCPUの人数"></div>
+        <div class="rule-card"><div class="set-label">制限時間</div><span class="set-val wide" id="r-timeMin-v"></span><input id="r-timeMin" type="range" aria-label="制限時間"></div>
+      </div>
+      <div class="note-cols">
+        <p class="set-note" id="rules-note"></p>
+        <p class="set-note">歩きは秒速4.0m、ダッシュは秒速7.0mです。逃げCPUや鬼が多いほど重くなります（人数が多い時は、遠くの人の計算を自動で減らします）。鬼は最大30人。鬼になって遊ぶ時は、あなたも1人に数えます（CPUは最大29体）。</p>
       </div>
     </div>
   </div>
 
   <!-- ===== 結果 ===== -->
   <div id="result" class="screen hidden">
-    <div class="panel result-panel">
-      <h2 id="res-title">逃げ切り成功！</h2>
-      <p class="res-sub" id="res-sub"></p>
-      <div class="res-stats" id="res-stats"></div>
-      <div class="btn-col">
-        <button id="res-retry" class="primary" type="button">もう一度あそぶ</button>
-        <button id="res-totitle" type="button">タイトルへもどる</button>
+    <canvas id="confetti" aria-hidden="true"></canvas>
+    <div class="panel wide result-panel">
+      <div class="aw"></div>
+      <div class="res-main">
+        <h2 id="res-title">逃げ切り成功！</h2>
+        <p class="res-sub" id="res-sub"></p>
+        <div class="btn-col">
+          <button id="res-retry" class="primary" type="button">もう一度あそぶ</button>
+          <button id="res-totitle" type="button">タイトルへもどる</button>
+        </div>
+        <div class="credit">made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro/ヒロ</a></div>
       </div>
-      <div class="credit">made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro/ヒロ</a></div>
+      <div class="res-stats" id="res-stats"></div>
     </div>
   </div>
 
   <!-- ===== 操作方法 ===== -->
   <div id="help" class="screen hidden">
-    <div class="panel">
-      <h2>操作方法</h2>
-      <div class="help-grid">
-        <div class="help-col">
-          <h3>パソコン</h3>
-          <ul>
-            <li><b>移動</b>：WASD／矢印キー</li>
-            <li><b>視点</b>：マウス（画面をクリック）</li>
-            <li><b>ダッシュ</b>：Shift</li>
-            <li><b>エレベーターを呼ぶ</b>：E</li>
-            <li><b>行き先の階</b>：1／2／3キー</li>
-            <li><b>しゃがむ</b>：C</li>
-            <li><b>アイテムをセット</b>：Tab長押し → 左クリック＝スロット1／右クリック＝スロット2</li>
-            <li><b>アイテムを使う</b>：左クリック＝スロット1／右クリック＝スロット2</li>
-            <li><b>視点の切り替え</b>：F4</li>
-            <li><b>カーソルを出す</b>：Alt（もう一度で戻る）</li>
-            <li><b>飛ぶ（探索モード）</b>：Space／2回で着地</li>
-            <li><b>マップ</b>：M</li>
-            <li><b>ポーズ</b>：Esc</li>
-          </ul>
+    <div class="panel wide help-panel">
+      <div class="aw"></div>
+      <div class="panel-head"><h2>操作方法</h2><button id="help-back" class="head-btn" type="button">もどる</button></div>
+      <div class="tabs" id="help-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="pc">パソコン</button>
+        <button type="button" role="tab" data-tab="touch">スマホ</button>
+        <button type="button" role="tab" data-tab="rule">ルール</button>
+        <button type="button" role="tab" data-tab="item">アイテム</button>
+      </div>
+      <div class="tab-body">
+        <!-- パソコン -->
+        <ul class="key-list" data-page="pc">
+          <li><kbd>WASD／矢印</kbd><span>移動</span></li>
+          <li><kbd>マウス</kbd><span>視点（画面をクリック）</span></li>
+          <li><kbd>Shift</kbd><span>ダッシュ</span></li>
+          <li><kbd>C</kbd><span>しゃがむ</span></li>
+          <li><kbd>E</kbd><span>エレベーターを呼ぶ</span></li>
+          <li><kbd>1／2／3</kbd><span>エレベーターの行き先の階</span></li>
+          <li><kbd>Tab長押し</kbd><span>アイテムをセット（左クリック＝スロット1／右クリック＝スロット2）</span></li>
+          <li><kbd>左右クリック</kbd><span>アイテムを使う（左＝スロット1／右＝スロット2）</span></li>
+          <li><kbd>F4</kbd><span>視点の切り替え</span></li>
+          <li><kbd>Alt</kbd><span>カーソルを出す（もう一度で戻る）</span></li>
+          <li><kbd>Space</kbd><span>飛ぶ（探索モード）／2回で着地</span></li>
+          <li><kbd>M</kbd><span>マップ</span></li>
+          <li><kbd>Esc</kbd><span>ポーズ</span></li>
+        </ul>
+        <!-- スマホ -->
+        <ul class="key-list" data-page="touch">
+          <li><kbd>左側をなぞる</kbd><span>移動</span></li>
+          <li><kbd>右側をなぞる</kbd><span>視点</span></li>
+          <li><kbd>ダッシュ</kbd><span>走る（押すと切り替え）</span></li>
+          <li><kbd>しゃがむ</kbd><span>右下のボタン</span></li>
+          <li><kbd>エレベーター</kbd><span>表示されるボタンをタップ</span></li>
+          <li><kbd>アイテム</kbd><span>「アイテム」ボタンでセット、スロットをタップで使う</span></li>
+          <li><kbd>視点</kbd><span>右上のボタンで視点の切り替え</span></li>
+          <li><kbd>飛ぶ</kbd><span>探索モードだけ（もう一度で着地）</span></li>
+          <li><kbd>マップ</kbd><span>右上のボタン</span></li>
+        </ul>
+        <!-- ルール -->
+        <div class="rule-pages" data-page="rule">
+          <div class="help-tip"><h3>逃げる側</h3>ハンターは1Fセンターコートで待機していて、30秒後に放出されます（2分後に追加のハンター）。捕まると牢屋へ。なかまが緑の輪に4秒ふれると出られますが、ハンターが見張っていることも。90秒だれも来なければゲームオーバー。制限時間まで逃げ切れば勝ち。ダッシュはスタミナを使い、ダッシュの足音はハンターに聞こえます。<b>90秒ごとに、あなたのだいたいの位置がハンターに送信されます</b>（マップの赤い円）。</div>
+          <div class="help-tip"><h3>鬼になって遊ぶ</h3>あなたもハンターの1人。ハンターボックスから放出され、逃げCPUにさわると牢屋へ。制限時間までに全員を牢屋に入れれば勝ち。90秒ごとに逃げCPUの位置がわかります（マップの赤い点）。</div>
+          <div class="help-tip"><h3>モールの中</h3>エスカレーターは、緑のランプがついている側から乗れます。鬼もエスカレーターを使います。エレベーターの中も安全ではありません（鬼がボタンを押して開けます）。トイレの個室は将来、隠れ場所になります。</div>
         </div>
-        <div class="help-col">
-          <h3>スマホ</h3>
-          <ul>
-            <li><b>移動</b>：画面の左側をなぞる</li>
-            <li><b>視点</b>：画面の右側をなぞる</li>
-            <li><b>ダッシュ</b>：ダッシュボタン（押すと切り替え）</li>
-            <li><b>エレベーター</b>：表示されるボタンをタップ</li>
-            <li><b>しゃがむ</b>：右下のボタン</li>
-            <li><b>アイテム</b>：「アイテム」ボタンでセット、スロットをタップで使う</li>
-            <li><b>視点の切り替え</b>：右上の視点ボタン</li>
-            <li><b>飛ぶ（探索モード）</b>：飛ぶボタン（もう一度で着地）</li>
-            <li><b>マップ</b>：右上のマップボタン</li>
-          </ul>
+        <!-- アイテム -->
+        <div class="item-pages" data-page="item">
+          <div class="item-card" data-k="lure"><span class="ic"></span><p><b>おとり</b>投げると鳴ってハンターを引きつける</p></div>
+          <div class="item-card" data-k="smoke"><span class="ic"></span><p><b>煙玉</b>けむりで約8秒ハンターから見えなくなる</p></div>
+          <div class="item-card" data-k="drink"><span class="ic"></span><p><b>スタミナドリンク</b>スタミナ満タン</p></div>
+          <div class="item-card" data-k="tele"><span class="ic"></span><p><b>テレポーター</b>ランダムな場所へワープ（ハンターの目の前に出ることもあるので注意！）</p></div>
+          <div class="help-tip full">アイテムは館内のあちこちに落ちています。持てるのは<b>それぞれ2個まで</b>。逃げCPUもアイテムを使います。</div>
         </div>
       </div>
-      <p class="help-tip"><b>ルール</b>：ハンターは1Fセンターコートで待機していて、30秒後に放出されます（2分後に追加のハンター）。捕まると牢屋へ。なかまが緑の輪に4秒ふれると出られますが、ハンターが見張っていることも。90秒だれも来なければゲームオーバー。制限時間まで逃げ切れば勝ち。ダッシュはスタミナを使い、ダッシュの足音はハンターに聞こえます。<b>90秒ごとに、あなたのだいたいの位置がハンターに送信されます</b>（マップの赤い円）。</p>
-      <p class="help-tip"><b>アイテム</b>（それぞれ2個まで）：<b>おとり</b>＝投げると鳴ってハンターを引きつける／<b>煙玉</b>＝けむりで約8秒ハンターから見えなくなる／<b>スタミナドリンク</b>＝スタミナ満タン／<b>テレポーター</b>＝ランダムな場所へワープ（ハンターの目の前に出ることもあるので注意！）。逃げCPUもアイテムを使います。</p>
-      <p class="help-tip"><b>鬼になって遊ぶ</b>：あなたもハンターの1人。ハンターボックスから放出され、逃げCPUにさわると牢屋へ。制限時間までに全員を牢屋に入れれば勝ち。90秒ごとに逃げCPUの位置がわかります（マップの赤い点）。</p>
-      <p class="help-tip">エスカレーターは、緑のランプがついている側から乗れます。鬼もエスカレーターを使います。エレベーターの中も安全ではありません（鬼がボタンを押して開けます）。トイレの個室は将来、隠れ場所になります。</p>
-      <div class="btn-col"><button id="help-back" class="primary" type="button">もどる</button></div>
     </div>
   </div>
 
   <!-- ===== ポーズ ===== -->
   <div id="pause" class="screen hidden">
-    <div class="panel">
-      <h2>ポーズ</h2>
-      <div class="btn-col">
+    <div class="panel pause-panel">
+      <div class="aw"></div>
+      <div class="panel-head"><h2>ポーズ</h2><div class="credit">made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro/ヒロ</a></div></div>
+      <div class="btn-col two">
         <button id="pause-resume" class="primary" type="button">つづける</button>
         <button id="pause-retry" type="button">最初からやり直す</button>
         <button id="pause-settings" type="button">設定</button>
         <button id="pause-help" type="button">操作方法</button>
         <button id="pause-title" type="button">タイトルへもどる</button>
       </div>
-      <div class="credit">made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro/ヒロ</a></div>
     </div>
   </div>
 
