@@ -59,7 +59,7 @@ def shell(S, u):
     f, s, zf, zb = u['f'], u['s'], u['zf'], u['zb']; y = LEVEL[f]; a, b = u['x0'] + .1, u['x1'] - .1; D = abs(zb - zf); W = b - a; mx = (a + b) / 2; Z = lambda d: zf + s * d; yc = y + 4.0; S.chunk = ck('s', f, mx, zf); S.mode = 'lm'; tpl = u['tpl']; ns = (0, 0, -s)
     fl, fc, fs = dict(wood=('plank', u['ft'], 1.0), carpet=('fabric', u['ft'], .4)).get(u['fm'], ('tile', u['ft'], 1 / 2.4)); q = lambda d0, d1: (a, min(Z(d0), Z(d1)), b, max(Z(d0), Z(d1)))
     S.dens = .36; S.rect_y(fl, *q(.1, D - .1), y, True, s=fs, col=fc, rough=1.0)
-    dark = (tpl in ('cafe', 'restaurant') and u['id'] % 3 == 0) or (tpl == 'apparel' and u['id'] % 7 == 2); cc = 0x35322f if dark else 0xf4f2ee; wc = u['wall']; S.dens = .24
+    dark = (tpl in ('cafe', 'restaurant') and u['id'] % 3 == 0) or (tpl == 'apparel' and u['id'] % 7 == 2); cc = 0x4a443e if dark else 0xf4f2ee; wc = u['wall']; S.dens = .24
     cc = 0xdbe4f0 if fl == 'plank' and not dark else cc; S.rect_y('std', *q(.42, D - .1), yc, False, col=cc, rough=.9)      # 木の床の照り返しで赤くなりすぎないように
     # 奥の壁は店ごとに変える（木・色・白）
     bm = [('std', dict(col=wc, rough=.8)), ('oak', dict(col=0xf7eee2, rough=.5, s=.5)), ('std', dict(col=[0x59695f, 0x6d7d8c, 0x8c6a52, 0x40464e][u['id'] % 4], rough=.8)), ('stone', dict(col=0xe9dfd0, rough=1.0, s=.5))][(u['id'] * 3 + u['f']) % 4]
@@ -67,7 +67,7 @@ def shell(S, u):
     for x, n in ((a, 1), (b, -1)): S.quad('std', [(x, y, Z(.16)), (x, y, Z(D - .1)), (x, yc, Z(D - .1)), (x, yc, Z(.16))], (n, 0, 0), col=wc, rough=.8)
     S.quad('std', [(a, y + 3.2, Z(.42)), (b, y + 3.2, Z(.42)), (b, yc, Z(.42)), (a, yc, Z(.42))], (0, 0, s), col=cc, rough=.8); S.dens = 1.0; S.mode = 'vx'
     # 照明：ダウンライト・線・スポットのレール・四角いパネルのどれか
-    k = {'mobile': 3, 'goods': 1 if u['sub'] in ('drug', 'toys') else 0, 'cosme': 1, 'showcase': 0, 'books': 1}.get(tpl, [0, 2, 0, 2][u['id'] % 4]); nx = max(1, round(W / 3.2)); nz = max(2, round((D - 1.5) / 3.2)); P = 165 * (W / nx) * ((D - 1) / nz) / 10; S.chunk = ck('i', f, mx, zf)
+    k = {'mobile': 3, 'goods': 1 if u['sub'] in ('drug', 'toys') else 0, 'cosme': 1, 'showcase': 0, 'books': 1}.get(tpl, [0, 2, 0, 2][u['id'] % 4]); nx = max(1, round(W / 3.2)); nz = max(2, round((D - 1.5) / 3.2)); P = 165 * (1.45 if dark else 1.2 if tpl in ('cafe', 'restaurant') else 1.0) * (W / nx) * ((D - 1) / nz) / 10; S.chunk = ck('i', f, mx, zf)
     for i in range(nx):
         x = a + W * (i + .5) / nx
         if k == 1: strip(S, x, Z(1.2), x, Z(D - .8), yc, .07, 0, 99, (2.4, 2.3, 2.15))
@@ -177,6 +177,10 @@ def anchor(S, u):
         for z in np.arange(z0 + 3, z1 - 1, 4.5):
             S.mode = 'no'; S.rect_y('glow', x0 + 1.5, z - .07, x1 - 1.5, z + .07, yc - .008, up=False, col=(2.3, 2.2, 2.05)); S.mode = 'vx'
             for x in np.arange(x0 + 3.5, x1 - 1, 5.5): S.light('area', (x, yc - .1, z), 190, (1, .93, .83), 5, size2=.25)
+            for d in (-.13, .13): bar(S, 'W', x0 + 1.4, yc - .05, z + d - .02, x1 - 1.4, yc, z + d + .02, 0xd9d9d6)      # 線の照明の両わきの枠
+            for i, x in enumerate(np.arange(x0 + 5, x1 - 2, 9)):                                                         # 空調の吹き出し口・感知器・スピーカー
+                if z + 2.25 < z1 - 1: S.inst(('vent', 'sens', 'vent', 'spk')[(i + int(z)) % 4], x, yc, z + 2.25)
+        for x in np.arange(x0 + 4.5, x1 - 2, 4.5): bar(S, 'W', x - .035, yc - .09, z0 + .3, x + .035, yc, z1 - .3, 0xe9e7e2)      # 天井の見切り（浅いはり）
     fx(S, u)
 
 

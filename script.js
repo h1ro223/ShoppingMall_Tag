@@ -6691,7 +6691,7 @@ function buildComposer() {
     g.blendIntensity = 1.0;
     comp.addPass(g);
     // 広場の細かい物（商品・葉・枝）は、影を焼き込んであるので下描きに入れない（軽くするため）。広場の中では、影が二重にならないように弱める
-    const gr = g.render.bind(g); g.render = (...a) => { g.blendIntensity = PZ.on ? THREE.MathUtils.clamp((Math.hypot(camera.position.x - 188, camera.position.z - 46) - 36) / 20, 0.25, 1) : 1; const k = camera.layers.mask; camera.layers.disable(1); camera.layers.disable(3); gr(...a); camera.layers.mask = k; };
+    const gr = g.render.bind(g); g.render = (...a) => { g.blendIntensity = ML.on ? 0.25 : PZ.on ? THREE.MathUtils.clamp((Math.hypot(camera.position.x - 188, camera.position.z - 46) - 36) / 20, 0.25, 1) : 1; const k = camera.layers.mask; camera.layers.disable(1); camera.layers.disable(3); gr(...a); camera.layers.mask = k; };
     RENDER.gtao = g;
   }
   if (q.bloom) {
@@ -6943,7 +6943,7 @@ function pzMaterial(kind, lm, mall) {             // mall=モール全体のパ�
           vec3 gv = normalize(vViewPosition), gn = normalize(vNormal); if (dot(gn, gv) < 0.0) gn = -gn;
           float gf = 0.04 + 0.96 * pow(1.0 - clamp(dot(gn, gv), 0.0, 1.0), 5.0);
           vec3 gr = pzBox(inverseTransformDirection(reflect(-gv, gn), viewMatrix));
-          outgoingLight = min(textureCubeUV(envMap, gr, 0.03).rgb, vec3(6.0)) * min(1.0, gf * 1.5) + vec3(0.010, 0.016, 0.014);
+          outgoingLight = min(textureCubeUV(envMap, gr, ${mall ? '0.22' : '0.03'}).rgb, vec3(6.0)) * min(1.0, gf * 1.5) + vec3(0.010, 0.016, 0.014);
           diffuseColor.a = clamp(gf + 0.07, 0.0, 0.9);
           #include <opaque_fragment>`);
     };
@@ -7112,7 +7112,7 @@ function pzBuild(part, mall) {
     for (let i = 0; i < h.n; i++) { col[i * 4] = c[i * 5]; col[i * 4 + 1] = c[i * 5 + 1]; col[i * 4 + 2] = c[i * 5 + 2]; col[i * 4 + 3] = c[i * 5 + 3]; irr[i * 4 + 3] = c[i * 5 + 4]; }
     g.setAttribute('aCol', new THREE.BufferAttribute(col, 4, true));
     if (h.b === 'vx' || h.b === 'lm') g.setAttribute('aIrr', new THREE.BufferAttribute(irr, 4, true));
-    const e = h.hi.map((v, i) => (v - h.o[i]) / h.s);
+    const e = h.hi.map((v, i) => Math.max(0, (v - h.o[i]) / h.s));
     g.boundingBox = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(...e)); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
     const pc = h.c[0] === '@';
     const m = new THREE.Mesh(g, pzMaterial(h.m, h.b === 'lm', mall));
@@ -7346,7 +7346,7 @@ function mlLod(dt) {
   const dn = ML_ITEM[settings.quality] || ML_ITEM.mid;
   for (const g of interiorLoaded.values()) { const q = g.userData.items; if (!q) continue; for (const e of q) { const d = Math.hypot(Math.max(e.r[0] - c.x, 0, c.x - e.r[2]), Math.max(e.r[1] - c.z, 0, c.z - e.r[3])); const hi = d < dn[0]; for (const m of e.hi) m.visible = hi; if (e.lo) e.lo.visible = !hi && d < dn[1]; } }
 }
-const ML_ITEM = { low: [1.5, 20], mid: [3, 32], high: [8, 60] };       // 商品を細かく描く距離・箱で描く距離
+const ML_ITEM = { low: [1.5, 20], mid: [3, 32], high: [11, 60] };       // 商品を細かく描く距離・箱で描く距離
 
 // ---------------------------------------------------------
 // 17c. 店の中（モール全体のパックがある時）：什器の材質を広場の店と同じ物にして、棚と商品を立体にする
@@ -7409,9 +7409,69 @@ function mlSortFx(u) {
   return { keep: [...keep], sh, racks, tops };
 }
 
+// メニュー板の絵：横長の板を4種類（0 飲み物 / 1 軽食 / 2 定食 / 3 めん・丼）。横に長い画面は、同じ形の板をならべて作る
+function mlMenuMat() {
+  const c = makeCanvas(1024, 512), g = c.getContext('2d');
+  const disc = (x, y, r, col, sy = 0.62) => { g.fillStyle = col; g.beginPath(); g.ellipse(x, y, r, r * sy, 0, 0, Math.PI * 2); g.fill(); };
+  const rr = (x, y, w, h, r, col) => { g.fillStyle = col; g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); g.fill(); };
+  const plate = (x, y, r = 56) => { disc(x + 3, y + 7, r, 'rgba(0,0,0,.35)'); disc(x, y, r, '#f6f3ec'); disc(x, y, r * 0.8, '#e6e1d6'); disc(x, y - 1, r * 0.78, '#faf8f3'); };
+  const cup = (x, y, col, foam) => { disc(x, y + 26, 46, '#e9e4da', 0.36); disc(x, y + 24, 34, '#fbf9f4', 0.36); g.fillStyle = '#fbf9f4'; g.beginPath(); g.moveTo(x - 33, y - 14); g.quadraticCurveTo(x - 28, y + 28, x, y + 28); g.quadraticCurveTo(x + 28, y + 28, x + 33, y - 14); g.fill(); g.strokeStyle = '#fbf9f4'; g.lineWidth = 7; g.beginPath(); g.arc(x + 36, y + 0, 12, -1.4, 1.6); g.stroke(); disc(x, y - 14, 33, '#e8e2d6', 0.34); disc(x, y - 13, 29, col, 0.32); if (foam) { disc(x, y - 13, 15, foam, 0.36); disc(x - 4, y - 14, 7, col, 0.36); } };
+  const bowl = (x, y, col) => { g.fillStyle = col; g.beginPath(); g.moveTo(x - 56, y - 6); g.quadraticCurveTo(x - 44, y + 40, x, y + 40); g.quadraticCurveTo(x + 44, y + 40, x + 56, y - 6); g.fill(); disc(x, y - 6, 56, '#f4efe4', 0.44); };
+  const F = {
+    coffee: (x, y) => cup(x, y, '#3a1f12'), latte: (x, y) => cup(x, y, '#b98555', '#f6e8d2'), matcha: (x, y) => cup(x, y, '#7f9a45', '#e6eccb'),
+    sand: (x, y) => { plate(x, y); for (const d of [-20, 14]) { rr(x + d - 14, y - 30, 32, 40, 4, '#e9c58d'); rr(x + d - 9, y - 26, 6, 33, 1, '#f7efdc'); rr(x + d - 3, y - 26, 4, 33, 1, '#6da04a'); rr(x + d + 1, y - 26, 5, 33, 1, '#d2503c'); rr(x + d + 6, y - 26, 6, 33, 1, '#f7efdc'); } },
+    pan: (x, y) => { plate(x, y); for (let i = 0; i < 3; i++) { disc(x, y + 4 - i * 9, 36, '#a86a2f', 0.42); disc(x, y + 1 - i * 9, 36, '#e2a95c', 0.42); } rr(x - 9, y - 27, 18, 11, 2, '#fff0a8'); g.fillStyle = 'rgba(140,70,15,.75)'; g.fillRect(x + 12, y - 16, 6, 22); },
+    cake: (x, y) => { plate(x, y); g.fillStyle = '#f7e6ae'; g.beginPath(); g.moveTo(x - 34, y - 10); g.lineTo(x + 32, y - 24); g.lineTo(x + 32, y + 4); g.lineTo(x - 34, y + 14); g.fill(); g.fillStyle = '#d99a4a'; g.beginPath(); g.moveTo(x - 34, y - 10); g.lineTo(x + 10, y - 34); g.lineTo(x + 32, y - 24); g.fill(); g.fillStyle = '#a8662c'; g.fillRect(x - 34, y + 9, 66, 5); disc(x + 6, y - 28, 7, '#c22138', 0.9); },
+    hamb: (x, y) => { plate(x, y, 60); disc(x - 10, y, 30, '#4a2413', 0.62); disc(x - 10, y - 4, 29, '#7a4021', 0.58); disc(x - 14, y - 9, 13, '#a35a2e', 0.5); for (const [a, b, q] of [[30, -14, '#5c9a3a'], [38, -4, '#77b84d'], [32, 8, '#e8842e'], [22, 15, '#f0b13c']]) disc(x + a, y + b, 10, q, 0.7); },
+    curry: (x, y) => { plate(x, y, 60); disc(x - 20, y - 4, 28, '#fffdf6', 0.62); disc(x + 14, y + 2, 34, '#8a4a16', 0.6); for (const [a, b, q] of [[8, -4, '#e58a34'], [24, 4, '#e8c06a'], [14, 11, '#c9702a'], [30, -7, '#b85a22']]) disc(x + a, y + b, 7, q, 0.75); },
+    omu: (x, y) => { plate(x, y, 60); disc(x, y, 42, '#dfa21f', 0.5); disc(x, y - 4, 41, '#f8cf4a', 0.48); g.strokeStyle = '#c5271f'; g.lineWidth = 7; g.lineCap = 'round'; g.beginPath(); g.moveTo(x - 26, y - 4); g.bezierCurveTo(x - 12, y - 20, x - 6, y + 10, x + 6, y - 6); g.bezierCurveTo(x + 14, y - 18, x + 18, y + 6, x + 28, y - 6); g.stroke(); },
+    ramen: (x, y) => { bowl(x, y, '#b3261e'); disc(x, y - 5, 49, '#b5762c', 0.4); g.strokeStyle = '#f3d98a'; g.lineWidth = 3; for (let i = 0; i < 7; i++) { g.beginPath(); g.ellipse(x - 6 + i * 2, y - 2, 36 - i * 4, 11 - i, 0, 0.2, 2.9); g.stroke(); } disc(x - 20, y - 12, 14, '#c98a6a', 0.6); disc(x + 6, y - 14, 10, '#fff', 0.7); disc(x + 6, y - 14, 5, '#f2a02c', 0.7); rr(x + 22, y - 30, 16, 22, 2, '#1f3a28'); for (let i = 0; i < 5; i++) disc(x - 6 + i * 5, y - 1 + (i % 2) * 3, 3, '#6fae45', 0.8); },
+    udon: (x, y) => { bowl(x, y, '#24405e'); disc(x, y - 5, 49, '#d8b06a', 0.4); g.strokeStyle = '#fff8e6'; g.lineWidth = 5; for (let i = 0; i < 5; i++) { g.beginPath(); g.ellipse(x, y - 1, 38 - i * 7, 12 - i * 2, 0, 0.1, 3); g.stroke(); } for (const d of [-14, 6]) { g.strokeStyle = '#e3a03c'; g.lineWidth = 13; g.lineCap = 'round'; g.beginPath(); g.moveTo(x + d - 10, y - 6); g.quadraticCurveTo(x + d + 6, y - 24, x + d + 24, y - 14); g.stroke(); disc(x + d + 28, y - 14, 5, '#e2583a', 0.9); } },
+    kara: (x, y) => { bowl(x, y, '#3b2a22'); disc(x, y - 7, 48, '#fffdf4', 0.4); for (const [a, b] of [[-24, -10], [-4, -17], [18, -11], [-10, -3], [10, -2]]) { disc(x + a, y + b, 14, '#7c4316', 0.75); disc(x + a - 2, y + b - 3, 11, '#bd6e27', 0.7); } disc(x + 32, y - 4, 9, '#6fae45', 0.7); },
+  };
+  const P = [
+    ['DRINK', '#1f2a26', '#e9d9b8', [['coffee', 'ブレンドコーヒー', 380], ['latte', 'カフェラテ', 450], ['matcha', '抹茶ラテ', 480]]],
+    ['FOOD & SWEETS', '#33241b', '#f1dcb4', [['sand', 'ミックスサンド', 520], ['pan', 'ホットケーキ', 620], ['cake', 'チーズケーキ', 490]]],
+    ['おすすめ', '#7c1f1a', '#ffe9b8', [['hamb', 'ハンバーグ定食', 980], ['curry', 'ビーフカレー', 850], ['omu', 'オムライス', 920]]],
+    ['人気メニュー', '#22201e', '#ffd98a', [['ramen', 'しょうゆラーメン', 780], ['udon', '天ぷらうどん', 860], ['kara', 'からあげ丼', 820]]],
+  ];
+  P.forEach(([head, bg, ink, items], i) => {
+    g.save(); g.translate((i % 2) * 512, Math.floor(i / 2) * 256); g.beginPath(); g.rect(0, 0, 512, 256); g.clip();
+    g.fillStyle = bg; g.fillRect(0, 0, 512, 256); g.fillStyle = 'rgba(255,255,255,.06)'; g.fillRect(0, 0, 512, 48);
+    g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = ink; g.font = `800 28px ${JP_FONT}`; g.fillText(head, 22, 26); g.fillStyle = ink; g.globalAlpha = 0.5; g.fillRect(22, 47, 468, 2); g.globalAlpha = 1;
+    items.forEach(([k, n, yen], j) => {
+      const x = 92 + j * 164; F[k](x, 114);
+      g.textAlign = 'center'; g.fillStyle = '#fff'; let s = 20; for (; s > 11; s--) { g.font = `700 ${s}px ${JP_FONT}`; if (g.measureText(n).width < 150) break; } g.fillText(n, x, 190);
+      g.fillStyle = ink; g.font = `800 25px ${JP_FONT}`; g.fillText('¥' + yen, x, 222);
+    });
+    g.restore();
+  });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(1.25, 1.25, 1.25) });
+}
+const ML_WORDS = ['キッチン', '文房具', '収納用品', 'お菓子', 'バス用品', '手芸・工作', 'おもちゃ', 'お掃除', '新刊', '雑誌', 'まんが', '小説', '絵本', '音楽', '雑貨', 'おすすめ'];
+function mlWordMat() {      // 売り場の札の文字（白い文字の絵を1枚作って、頂点の色で染める）
+  const c = makeCanvas(512, 512), g = c.getContext('2d'); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff';
+  ML_WORDS.forEach((w, i) => { let s = 46; for (; s > 16; s--) { g.font = `800 ${s}px ${JP_FONT}`; if (g.measureText(w).width < 236) break; } g.fillText(w, (i % 2) * 256 + 128, Math.floor(i / 2) * 64 + 34); });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const m = new THREE.MeshBasicMaterial({ map: t, vertexColors: true, transparent: true, alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', 'diffuseColor.a = smoothstep(0.3, 0.7, texture2D(map, vMapUv).a);'); };
+  return m;
+}
 function mlInterior(u) {
+  if (!MAT.mlword) { MAT.mlword = mlWordMat(); MAT.mlmenu = mlMenuMat(); }
   const f = u.f, Y = LEVEL[f], S = mlSortFx(u), B = new Builder(false), rnd = makeRng(9100 + u.id * 7), gr = mlGridOf(u), pal = ML_PALS[u.id % ML_PALS.length], occ = [], E = [0, 0, 0];
-  buildFixtures(B, f, S.keep, false);
+  const menu = S.keep.filter((o) => o.t === 'scr' && o.reg === 2 && o.dir[1] !== 'y');
+  buildFixtures(B, f, S.keep.filter((o) => !menu.includes(o)), false);
+  // メニュー板：横にのびた1枚の絵のかわりに、同じ形の板を横にならべる
+  for (const o of menu) {
+    const alX = o.dir[1] === 'z', sg = o.dir[0] === '+' ? 1 : -1, a0 = alX ? o.x0 : o.z0, a1 = alX ? o.x1 : o.z1, h = o.y1 - o.y0, n = Math.max(1, Math.round((a1 - a0) / (h * 1.95))), bw = (a1 - a0) / n, qf = alX ? (sg > 0 ? o.z1 : o.z0) : (sg > 0 ? o.x1 : o.x0), b0 = u.tpl === 'cafe' || u.tpl === 'sweets' || u.kind === 'cinema' ? 0 : 2;
+    const fl = alX ? sg > 0 : sg < 0;      // 手前から見て左から右へ
+    for (let i = 0; i < n; i++) {
+      const g0 = a0 + bw * i + 0.02, g1 = a0 + bw * (i + 1) - 0.02, k = b0 + (i + u.id) % 2, u0 = (k % 2) / 2, v0 = Math.floor(k / 2) / 2, L = fl ? g0 : g1, Rr = fl ? g1 : g0, V = (t, y) => (alX ? [t, Y + y, qf] : [qf, Y + y, t]);
+      mlQuad(B.b('mlmenu', f, a0), [V(L, o.y0), V(Rr, o.y0), V(Rr, o.y1), V(L, o.y1)], alX ? [0, 0, sg] : [sg, 0, 0], 0xffffff, [[u0, v0 + 0.5], [u0 + 0.5, v0 + 0.5], [u0 + 0.5, v0], [u0, v0]]);
+    }
+  }
   // ---- 商品を置く ----
   const cells = new Map();          // 場所ごとに分けて、近い所だけ細かく描く
   const put = (n, x, y, z, yaw, tint, k = 1, sc = 1, up = 0.35, pitch = 0) => {
@@ -7492,6 +7552,17 @@ function mlInterior(u) {
       }
     }
   }
+  // ---- 島の棚の上の札に、売り場の名前を入れる（札の形と場所は元のまま。棚との間に短い支えを足す） ----
+  if (u.tpl === 'goods' || u.tpl === 'books') for (const o of S.keep) {
+    const w = o.x1 - o.x0, d = o.z1 - o.z0, L = Math.max(w, d), y = o.y1 - o.y0;
+    if (o.t !== 'box' || o.y0 < 1.8 || o.y0 > 2.3 || y < 0.4 || y > 0.6 || Math.min(w, d) > 0.1 || L < 0.9 || L > 1.4) continue;
+    const alX = w > d, mx = (o.x0 + o.x1) / 2, mz = (o.z0 + o.z1) / 2, k = rnd.i(0, 7) + (u.tpl === 'books' ? 8 : 0), v0 = (Math.floor(k / 2)) / 8, u0 = (k % 2) / 2, hw = L * 0.44, hh = hw / 4, col = lum(o.col) > 0.5 ? 0xb01824 : 0xffffff;
+    for (const q of [-0.36, 0.36]) { const px = mx + (alX ? q : 0), pz = mz + (alX ? 0 : q); box(B, 'lam', f, px - 0.018, Y + o.y0 - 0.05, pz - 0.018, px + 0.018, Y + o.y0, pz + 0.018, 0x8d9298, { ao: 1, skip: 'tb' }); }
+    for (const e of [-1, 1]) {
+      const V = (c, h) => (alX ? [mx + e * c, Y + o.y0 + y / 2 + h, e < 0 ? o.z0 - 0.006 : o.z1 + 0.006] : [e < 0 ? o.x0 - 0.006 : o.x1 + 0.006, Y + o.y0 + y / 2 + h, mz - e * c]);
+      mlQuad(B.b('mlword', f, mx), [V(-hw, -hh), V(hw, -hh), V(hw, hh), V(-hw, hh)], alX ? [0, 0, e] : [e, 0, 0], col, [[u0, v0 + 0.125], [u0 + 0.5, v0 + 0.125], [u0 + 0.5, v0], [u0, v0]]);
+    }
+  }
   // ---- 服のラック ----
   for (const p of S.racks) { const al = p.x1 - p.x0 > p.z1 - p.z0, xm = (p.x0 + p.x1) / 2, zm = (p.z0 + p.z1) / 2, rod = p.y1 + 0.02; if (al) hangers(p.x0 + 0.04, zm, p.x1 - 0.04, zm, rod, rod > 1.35 ? LONG.concat(TOP) : TOP, 0.95); else hangers(xm, p.z0 + 0.04, xm, p.z1 - 0.04, rod, rod > 1.35 ? LONG.concat(TOP) : TOP, 0.95); }
   // ---- 台の上 ----
@@ -7525,6 +7596,7 @@ function mlInterior(u) {
         N[(v + i) * 3] = bt.n.a[a] * 127; N[(v + i) * 3 + 1] = ny * 127; N[(v + i) * 3 + 2] = bt.n.a[a + 2] * 127;
         if (old) { FC.set(bt.c.a.subarray(a, a + 3), (v + i) * 3); continue; }
         const gl = mm[0] === 'glow' ? 2.0 / 8 : 1;
+        if (u.kind === 'food' && mm[0] === 'std') { const cr = bt.c.a[a], cg = bt.c.a[a + 1], cb = bt.c.a[a + 2], lu = 0.3 * cr + 0.59 * cg + 0.11 * cb; if (Math.max(cr, cg, cb) - Math.min(cr, cg, cb) > 0.12) { bt.c.a[a] = lerp(cr, lu * 1.12, 0.42); bt.c.a[a + 1] = lerp(cg, lu, 0.42); bt.c.a[a + 2] = lerp(cb, lu * 0.82, 0.42); } }      // フードコートの家具は、原色を少し落ちついた色に
         for (let c = 0; c < 3; c++) C[o + c] = Math.min(255, Math.sqrt(Math.max(0, bt.c.a[a + c]) * gl) * 255);
         C[o + 3] = mm[1] * 255; I[o + 3] = mm[2] * 255;
         mlIrr(gr, px, pz, ny, E);
