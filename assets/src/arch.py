@@ -37,6 +37,10 @@ def plaza_hole():
 def esc_open(f, end): return f <= 1 if end == 0 else f >= 1
 
 
+# 2F・3F は、西の通路の吹き抜け（x=166 まで、z=23.5〜28.5。script.js の VOID_RECTS）が広場の範囲に入りこむので、その分を切り欠く
+UPPER = [(160, 20), (214, 20), (214, 88), (166, 88), (166, 32), (160, 32), (160, 28.5), (166, 28.5), (166, 23.5), (160, 23.5)]
+
+
 def floors(S):
     S.chunk = 'f0'; S.mode = 'lm'
     F0 = ('floor0', 160, 0, 54, 88)
@@ -62,7 +66,7 @@ def floors(S):
         evh = [rect(x - 1.6, z - 1.6, x + 1.6, z + 1.6) for x, z, _ in EVS]
         ring = circle(CX, CZ, 17.35, 160)
         S.poly('stone', ring, [hole] + [], y, col=0x7a6d60, **T) if False else None
-        S.poly('tile', out, [hole] + evh, y, col=0xffffff, **T)
+        S.poly('tile', UPPER, [hole] + evh, y, col=0xffffff, **T)
     S.share = None
 
 
@@ -72,7 +76,7 @@ def lanes(S):
     for f in range(3):
         S.chunk = 'f%d' % f; y = LEVEL[f]; S.share = ('floor0', 160, 0, 54, 88) if f == 0 else ('floor%d' % f, 160, 20, 54, 68); S.dens = 1
         S.theme = 'all'
-        for a in ((160, 20.02, 160.5, 32), (213.5, 20.02, 214, 32), (166, 76, 166.5, 87.98), (213.5, 76, 214, 87.98)): S.rect_y('band', *a, y + .003, s=1 / 2.4, col=0x8f8172, rough=1.0)
+        for a in (*(((160, 20.02, 160.5, 32),) if f == 0 else ((160, 20.02, 160.5, 23.4), (160, 28.6, 160.5, 32))), (213.5, 20.02, 214, 32), (166, 76, 166.5, 87.98), (213.5, 76, 214, 87.98)): S.rect_y('band', *a, y + .003, s=1 / 2.4, col=0x8f8172, rough=1.0)
         for th, (c0, c1, tr, bd, ar) in TH.items():
             S.theme = th; g = th == 'xmas'; m = 'carp' if g else 'lane'; K = dict(s=1 / 2.4, rough=1.0 if g else .9); T = dict(col=tr, rough=.35 if g else .5, metal=.8 if g else 0)
             for z0, z1, x0 in (((24.1, 27.9, 160), (80.1, 83.9, 166)) if f == 0 else ((21.25, 22.85, 160), (29.15, 30.75, 160), (77.25, 78.85, 166), (85.15, 86.75, 166))):
@@ -94,13 +98,13 @@ def ceilings(S):
         evh = [rect(x - 1.6, z - 1.6, x + 1.6, z + 1.6) for x, z, _ in EVS]
         slots = []
         if f < 2:
-            slots = [rect(160.0, zz - 0.09, 213.9, zz + 0.09) for zz in (22.9, 29.1)] + [rect(166.1, zz - 0.09, 213.9, zz + 0.09) for zz in (79.0, 85.0)]
+            slots = [rect(160.05, zz - 0.09, 213.9, zz + 0.09) for zz in (22.9, 29.1)] + [rect(166.1, zz - 0.09, 213.9, zz + 0.09) for zz in (79.0, 85.0)]
             inner = hole
         else:
             inner = circle(CX, CZ, 18.0, 128)
             slots = [rect(160.05, 22.5, 213.95, 29.5), rect(166.05, 78.5, 213.95, 85.5)]
             cr0, cr1 = 19.3, 20.3
-        S.poly('std', out, [circle(CX, CZ, cr1, 128)] + [s for s in slots if s[0][1] != 0], y, False, **K)
+        S.poly('std', UPPER if f < 2 else out, [circle(CX, CZ, cr1, 128)] + [s for s in slots if s[0][1] != 0], y, False, **K)
         disc = circle(CX, CZ, cr0, 128); hw = 1.63; da = math.asin(hw / cr0); arcs = [(0, TAU)]
         if f < 2:                                   # エレベーターの穴は円のふちにかかるので、ふちごと切り欠く
             arcs = [(da, math.pi - da), (math.pi + da, TAU - da)]; disc = []
@@ -125,7 +129,7 @@ def ceilings(S):
             S.light('area', (CX + math.cos(a) * (cr1 - 0.08), y + 0.05, CZ + math.sin(a) * (cr1 - 0.08)), 9.0, LED, 0.9, dir=(-math.cos(a) * 0.5, 1, -math.sin(a) * 0.5), size2=0.05)
         # 線の照明（通路の天井）
         if f < 2:
-            for (xa, xb, zz) in ((160, 214, 22.9), (160, 214, 29.1), (166.1, 213.9, 79.0), (166.1, 213.9, 85.0)):
+            for (xa, xb, zz) in ((160.05, 213.9, 22.9), (160.05, 213.9, 29.1), (166.1, 213.9, 79.0), (166.1, 213.9, 85.0)):
                 S.mode = 'vx'
                 S.box('std', xa, y, zz - 0.115, xb, y + 0.1, zz - 0.09, col=WHITE, rough=0.8, skip='tnwe'); S.box('std', xa, y, zz + 0.09, xb, y + 0.1, zz + 0.115, col=WHITE, rough=0.8, skip='tswe')
                 S.box('std', xa, y - 0.012, zz - 0.125, xb, y, zz - 0.09, col=0xdedbd5, rough=0.5, skip='t'); S.box('std', xa, y - 0.012, zz + 0.09, xb, y, zz + 0.125, col=0xdedbd5, rough=0.5, skip='t')
@@ -136,7 +140,7 @@ def ceilings(S):
         # 木のルーバー（通路のまんなか）
         S.mode = 'vx'
         if f < 2:
-            for (xa, xb, zc) in ((160, 214, 26), (166.1, 213.9, 82)):
+            for (xa, xb, zc) in ((166.5, 213.9, 26), (166.1, 213.9, 82)):
                 for i in range(9):
                     z = zc + (i - 4) * 0.24
                     for k in range(12):
@@ -165,6 +169,7 @@ def ceilings(S):
         for x in np.arange(161.2, 214, 2.4):
             for z in (21.4, 24.2, 27.8, 30.6):
                 if f == 2 and 22.3 < z < 29.7: continue
+                if f < 2 and x < 166.4 and 23 < z < 29: continue      # 西の吹き抜けの上
                 dl(x, z, 55 * ph)
         for x in np.arange(167.4, 213.5, 2.4):
             for z in (77.4, 80.4, 83.6, 86.6):
