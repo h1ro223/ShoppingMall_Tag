@@ -1367,7 +1367,7 @@ function buildMaterials(renderer) {
   patchSurface(MAT.runner, { lm: true, refl: 0.35 });
   MAT.trim = std({ map: TEX.stone, roughness: 0.3, metalness: 0.25, envMapIntensity: 1.2, ...layerUp(4) });
   patchSurface(MAT.trim, { lm: true, refl: 0.6 });
-  MAT.doormat = std({ map: TEX.carpet, roughness: 1.0, envMapIntensity: 0.5, ...layerUp(5) });
+  MAT.doormat = std({ map: TEX.carpet, roughness: 1.0, envMapIntensity: 0.5, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -10 });       // 床の帯より必ず上に見えるように
   patchSurface(MAT.doormat, { lm: true, refl: 0 });
   MAT.medal = std({ map: TEX.stone, roughness: 0.22, transparent: true, depthWrite: false, ...layerUp(6) });
   patchSurface(MAT.medal, { lm: true, refl: 0.8 });
@@ -1927,7 +1927,7 @@ function buildFloorsCeilings() {
     for (const sh of publicShapes(f, 'floor')) {
       shapeFlat(SB, 'tile', f, sh.pts, sh.holes, LEVEL[f], true, 0xffffff, 1 / 2.4);
       // 吹き抜けのふち：厚みのある白い下がり壁＋下面の間接照明ライン
-      if (f >= 1) for (const h of sh.holes) voidBulkhead(f, h, LEVEL[f] - SLAB - 0.42, LEVEL[f] + 0.002);
+      if (f >= 1) withTag(sh.zone === Z_PLAZA ? '' : 'K', () => { for (const h of sh.holes) voidBulkhead(f, h, LEVEL[f] - SLAB - 0.42, LEVEL[f] + 0.002); });      // 通路の吹き抜けは、広場パックの範囲でも元の形を残す
     }
     const cs = f < 2 ? publicShapes(f, 'ceil') : publicShapes(2, 'roof');
     for (const sh of cs) shapeFlat(SB, 'ceil', f, sh.pts, sh.holes, ceilY(f), false, 0xffffff, 1 / 2.4);
@@ -2015,7 +2015,7 @@ function buildRailings() {
         for (let i = 0; i < h.pts.length; i++) {
           const t = h.edges[i];
           const a = h.pts[i], b = h.pts[(i + 1) % h.pts.length];
-          if (t === 'r' || (t && t.site && !escEndOpen(f, t.end))) railSeg(f, a[0], a[1], b[0], b[1]);
+          if (t === 'r' || (t && t.site && !escEndOpen(f, t.end))) withTag(k === 'p' ? '' : 'K', () => railSeg(f, a[0], a[1], b[0], b[1]));
         }
       }
     }
@@ -3206,7 +3206,7 @@ function themeShops(T, X) {
 function themeRails(T, X) {
   for (const f of [1, 2]) {
     const H = floorHoles(f);
-    for (const k of ['n', 's', 'w', 'p', 'e']) for (const h of H[k]) {
+    for (const k of ['n', 's', 'w', 'p', 'e']) for (const h of H[k]) withTag(k === 'p' ? '' : 'K', () => {
       let S = 0;
       for (let i = 0; i < h.pts.length; i++) {
         const a = h.pts[i], b = h.pts[(i + 1) % h.pts.length], t = h.edges[i], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz);
@@ -3228,7 +3228,7 @@ function themeRails(T, X) {
         if (X) { const n = Math.max(1, Math.round(L / 0.62)); for (let q = 0; q < n; q++) { const tt = (q + 0.5) / n, m = [3, 5, 2, 4][(q + i) % 4]; for (let w = 0; w < m; w++) light(a[0] + dx * tt + nx * 0.06, yb - 0.1 - w * 0.24, a[1] + dz * tt + nz * 0.06, 0.1, w % 2 ? 0xcfe8ff : 0xffffff, 1.6); } }
         S += L;
       }
-    }
+    });
   }
 }
 
@@ -3249,6 +3249,7 @@ function cableSag(a, b, sag, col) { let p = a; for (let i = 1; i <= 7; i++) { co
 function themeVoids(T, X) {
   const R = makeRng(X ? 501 : 502), roof = ROOF + 0.6;
   const cols = [0xc9202e, 0xe0ae3c, 0x1f8a4c, 0xd9dfe8, 0x2f6fc0];
+  PTAG = 'K';
   for (const [x0, z0, x1, z1] of VOID_RECTS) {
     const zc = (z0 + z1) / 2, hw = (z1 - z0) / 2 - 0.55, n = Math.max(1, Math.floor((x1 - x0) / 4.6));
     for (let i = 0; i < n; i++) {
@@ -3265,6 +3266,7 @@ function themeVoids(T, X) {
       }
     }
   }
+  PTAG = '';
   // センターコートの垂れ幕（3Fの天井のふちから）と、東西コートの旗
   for (let k = 0; k < 8; k++) { const a = (k + 0.5) * TAU / 8 + 0.0, x = PLAZA.cx + Math.cos(a) * 17.4, z = PLAZA.cz + Math.sin(a) * 17.4; const y = ceilY(2) - 1.75; for (const s of [1, -1]) picQuad('poster', flagUV(k), x - Math.cos(a) * 0.012 * s, y, z - Math.sin(a) * 0.012 * s, -Math.cos(a) * s, -Math.sin(a) * s, 0.95, 2.85); cylinder(TB, 'metal', 0, x, z, 0.02, y + 1.42, ceilY(2), 6, 0x8d9299, false); }
   for (let f = 0; f < FLOORS; f++) {
@@ -3542,7 +3544,7 @@ function buildTheme() {
   s.group = new THREE.Group();
   finalizeBuilder(TB, s.group, matFor, 2);
   TB = null;
-  if (PZ.on) LP.a = LP.a.filter((p) => !pzIn(p[0], p[2]) || p[2] > 86.4 || (p[2] < 21.6 && (p[1] > 6 || p[0] > 210))).concat(pzPart(settings.theme));
+  if (PZ.on) LP.a = LP.a.filter((p) => !pzIn(p[0], p[2]) || (p[0] < 166.2 && p[1] > 3 && p[2] > 23.2 && p[2] < 28.8) || p[2] > 86.4 || (p[2] < 21.6 && (p[1] > 6 || p[0] > 210))).concat(pzPart(settings.theme));
   scene.add(s.group); s.group.updateMatrixWorld(true);
   s.lights = buildLights(); if (s.lights) { s.lights.layers.enable(2); scene.add(s.lights); }
   if (X) { s.snow = buildSnow(); scene.add(s.snow); s.train = buildTrain(); scene.add(s.train); updateTrain(0); }
