@@ -34,7 +34,7 @@ const CONFIG = {
   // 画質ごとの設定。post=後処理 ao=隅の陰 bloom=光のにじみ refl=床の映り込み msaa=ふちのギザギザ取り
   quality: {
     low:  { prMax: 1.0,  prScale: 0.85, far: 150, fogNear: 50,  crowd: 31,  aniso: 2, spray: false, loadR: 24, post: false, ao: false, bloom: false, refl: false, msaa: 0 },
-    mid:  { prMax: 1.5,  prScale: 1.0,  far: 240, fogNear: 90,  crowd: 73,  aniso: 4, spray: true,  loadR: 32, post: true,  ao: false, bloom: true,  refl: false, msaa: 4 },
+    mid:  { prMax: 1.5,  prScale: 1.0,  far: 240, fogNear: 90,  crowd: 73,  aniso: 4, spray: true,  loadR: 32, post: true,  ao: false, bloom: true,  refl: false, reflPz: 0.4, msaa: 4 },
     high: { prMax: 1.75, prScale: 1.0,  far: 380, fogNear: 140, crowd: 112, aniso: 8, spray: true,  loadR: 40, post: true,  ao: true, aoScale: 0.5, aoSamples: 12, bloom: true, refl: true, msaa: 4 },
   },
 };
@@ -246,13 +246,16 @@ class Batch {
   }
   tri(a, b, c) { const I = this.i; I.ensure(3); I.a[I.l++] = a; I.a[I.l++] = b; I.a[I.l++] = c; }
 }
+// 広場パック用の目印：'K'=いつも残す 'P'=パックがある時は隠す ''=広場の範囲だけ隠す
+let PTAG = '';
+const withTag = (t, fn) => { const o = PTAG; PTAG = t; fn(); PTAG = o; };
 class Builder {
   constructor(chunked) { this.chunked = chunked; this.map = new Map(); }
   b(mat, f, x) {
     const ch = this.chunked ? clamp(Math.floor((x + 8) / 62), 0, 7) : 0;
-    const key = mat + '|' + f + '|' + ch;
+    const key = mat + '|' + f + '|' + ch + '|' + PTAG;
     let bt = this.map.get(key);
-    if (!bt) { bt = new Batch(mat); bt.f = f; bt.ch = ch; this.map.set(key, bt); }
+    if (!bt) { bt = new Batch(mat); bt.f = f; bt.ch = ch; bt.tag = PTAG; this.map.set(key, bt); }
     return bt;
   }
 }
@@ -710,10 +713,17 @@ function rrectProf(cb, cy, w, h, r, seg) {
   return out;
 }
 
-function finalizeBuilder(B, group, matFor) {
-  const meshes = [];
+// cut=1（建物）/ 2（テーマの飾り）の時は、広場パックで差しかえる部分を別の形に分けておく
+function finalizeBuilder(B, group, matFor, cut) {
+  const meshes = [], list = [];
   for (const bt of B.map.values()) {
     if (!bt.vc) continue;
+    if (!cut || bt.tag === 'K') list.push([bt, false]);
+    else if (bt.tag === 'P') list.push([bt, true]);
+    else { const [a, o] = pzSplit(bt); list.push([o, false], [a, true]); }
+  }
+  for (const [bt, inPlaza] of list) {
+    if (!bt.i.l) continue;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(bt.p.out(), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(bt.n.out(), 3));
@@ -727,6 +737,7 @@ function finalizeBuilder(B, group, matFor) {
     m.userData.f = bt.f;
     if (bt.mat === 'glass' || bt.mat === 'water' || bt.mat === 'glassDark') m.renderOrder = 2;
     if (bt.mat === 'jet') m.renderOrder = 3;
+    if (inPlaza) { m.userData.pz = cut; m.visible = !PZ.on; PZ.old.push(m); }
     group.add(m);
     meshes.push(m);
   }
@@ -2160,7 +2171,7 @@ function buildFountain() {
   disc(SB, 'stile', f, cx, cz, F.RI, 0.025, 72, 0x4f7f92, true, 1 / 1.2);
   for (let k = 0; k < 16; k++) { const a = (k / 16) * TAU; disc(SB, 'basic', f, cx + Math.cos(a) * 4.4, cz + Math.sin(a) * 4.4, 0.13, 0.03, 12, 0xcfeeff, true); }
   // 水面
-  disc(SB, 'water', f, cx, cz, F.RI, F.WY, 72, 0xffffff, true, 1 / 3);
+  withTag('K', () => disc(SB, 'water', f, cx, cz, F.RI, F.WY, 72, 0xffffff, true, 1 / 3));
   // 中央の台座（2段）
   ringWall(SB, 'stone', f, cx, cz, 1.95, 0.02, 0.62, 48, 0xe6dfd2);
   annulus(SB, 'stone', f, cx, cz, 1.25, 1.95, 0.62, 48, 0xefe9de, true, 0.5);
@@ -2177,6 +2188,7 @@ function buildFountain() {
   for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU + 0.2; disc(SB, 'chrome', f, cx + Math.cos(a) * 1.58, cz + Math.sin(a) * 1.58, 0.045, 0.625, 8, 0x9aa1a8, true); }
   // 水の筋（アーチ16本・縦8本）。しぶきの粒と重ねると水が流れて見える
   const vy = 3.75, T = 2 * vy / 9.8, vh = (F.jetR - F.landR) / T;
+  withTag('K', () => {
   for (let k = 0; k < 16; k++) {
     const a = (k / 16) * TAU, ux = -Math.cos(a), uz = -Math.sin(a);
     waterTube(f, (t) => [cx + Math.cos(a) * F.jetR + ux * vh * t, F.WY + 0.05 + vy * t - 4.9 * t * t, cz + Math.sin(a) * F.jetR + uz * vh * t], T, 14, 0.018, 0.03);
@@ -2185,6 +2197,7 @@ function buildFountain() {
     const a = (k / 8) * TAU + 0.2, vv = 4.85, vo = 0.31;
     waterTube(f, (t) => [cx + Math.cos(a) * (1.58 + vo * t), 0.64 + vv * t - 4.9 * t * t, cz + Math.sin(a) * (1.58 + vo * t)], vv / 9.8 * 1.75, 12, 0.02, 0.034);
   }
+  });
 }
 // 放物線にそった細い管（半透明の水）
 function waterTube(f, fn, T, n, r0, r1) {
@@ -2383,8 +2396,8 @@ function backRegion(u) {
 function buildShopShell(u) {
   const f = u.f, y0 = LEVEL[f], yc = ceilY(f), s = u.s, zf = u.zf, zb = u.zb, x0 = u.x0, x1 = u.x1;
   const z0 = Math.min(zf, zb), z1 = Math.max(zf, zb), cx = (x0 + x1) / 2;
-  partyWall(f, u.row, x0, zf, zb, yc);
-  partyWall(f, u.row, x1, zf, zb, yc);
+  const edge = (x) => withTag(PTAG === 'P' && x !== 160 && x !== 210 ? 'P' : 'K', () => partyWall(f, u.row, x, zf, zb, yc));   // となりの店と共有の壁は残す
+  edge(x0); edge(x1);
   // 奥の壁
   box(SB, 'lam', f, x0 + 0.1, y0, zb - 0.1, x1 - 0.1, yc, zb + 0.1, u.wallCol, { ao: 0.86 });
   rasterRect(f, x0, zb - 0.1, x1, zb + 0.1, C_SOLID, null, 'k');
@@ -3096,7 +3109,9 @@ function featureWallZ(T, X, f, z, nz, x0, x1, o) {
 function themeWalls(T, X) {
   const e = 0.105;
   // トイレの入口の左右
+  PTAG = 'K';
   wcs.forEach((w, i) => { if (w.inAnchor) return; const z = w.zf - w.s * 0.005, ar = w.x0 >= 380 ? 'E' : w.zf < 50 ? 'N' : 'S'; featureWallZ(T, X, w.f, z, -w.s, w.x0 + 0.1, w.x0 + w.doorU0, { start: i * 2, area: ar }); featureWallZ(T, X, w.f, z, -w.s, w.x0 + w.doorU1, w.x1 - 0.1, { start: i * 2 + 1, area: ar }); });
+  PTAG = '';
   // 出入口のホール・東の休けい所・北東のエレベーターホール
   for (const [x, nx, z0, z1, k] of [[226 + e, 1, 0.6, 19.4, 'N'], [234 - e, -1, 0.6, 19.4, 'N'], [256 + e, 1, 88.6, 107.4, 'S'], [264 - e, -1, 88.6, 107.4, 'S'], [140 - e, -1, 88.6, 107.4, 'W']]) featureWall(T, X, 0, x, nx, z0, z1, { start: (x | 0) % 8, area: k });
   for (let f = 0; f < FLOORS; f++) {
@@ -3145,6 +3160,7 @@ function themeShops(T, X) {
   let i = 0;
   for (const u of units) {
     if (u.type !== 'shop') continue;
+    PTAG = pzShop(u) ? 'P' : 'K';
     i++;
     const f = u.f, y0 = LEVEL[f], yc = ceilY(f), s = u.s, zf = u.zf, x0 = u.x0, x1 = u.x1, cx = (x0 + x1) / 2, H = (u.id * 7 + i) % 5;
     const zb = (d) => zf - s * d, bx = (mat, a, ya, b, yb, d0, d1, col, o) => box(TB, mat, 0, a, ya, Math.min(zb(d0), zb(d1)), b, yb, Math.max(zb(d0), zb(d1)), col, o);
@@ -3183,6 +3199,7 @@ function themeShops(T, X) {
     // 入口のマット
     face(TB.b('doormat', 0, cx), [[x0 + u.doorU0 + 0.2, y0 + 0.012, zb(0.25)], [x0 + u.doorU1 - 0.2, y0 + 0.012, zb(0.25)], [x0 + u.doorU1 - 0.2, y0 + 0.012, zb(1.15)], [x0 + u.doorU0 + 0.2, y0 + 0.012, zb(1.15)]], [0, 1, 0], X ? 0x1f6b3f : area, [[0, 0], [2, 0], [2, 0.6], [0, 0.6]]);
   }
+  PTAG = '';
 }
 
 // ---- 手すりのガーランドと、吹き抜けのふちから垂れる飾り（Bは電飾つき） ----
@@ -3512,18 +3529,22 @@ function applyThemeLook() {
   MAT.deco.emissiveIntensity = X ? 0.34 : 0.1; MAT.poster.color.setScalar(X ? 1.0 : 1.15);
   MAT.jet.visible = !X; MAT.water.visible = !X;
   for (const [h] of s.hats) h.visible = X;
+  pzLook();
 }
 function buildTheme() {
   const X = isXmas(), T = TH(), s = themeState;
   disposeTheme();
+  PZ.old = PZ.old.filter((m) => m.userData.pz === 1);
+  pzApply(settings.theme);
   TB = new ThemeBuilder(true); LP.a = [];
   themeFloors(T); themeCeilings(T); themeColumns(T, X); themeWalls(T, X); themeArches(T, X); themeShops(T, X); themeRails(T, X); themeVoids(T, X); themeGreens(T, X); themeOutdoor(X);
   if (X) plazaXmas(T); else plazaGreen(T);
   s.group = new THREE.Group();
-  finalizeBuilder(TB, s.group, matFor);
+  finalizeBuilder(TB, s.group, matFor, 2);
   TB = null;
+  if (PZ.on) LP.a = LP.a.filter((p) => !pzIn(p[0], p[2]) || p[2] > 86.4 || (p[2] < 21.6 && (p[1] > 6 || p[0] > 210))).concat(pzPart(settings.theme));
   scene.add(s.group); s.group.updateMatrixWorld(true);
-  s.lights = buildLights(); if (s.lights) scene.add(s.lights);
+  s.lights = buildLights(); if (s.lights) { s.lights.layers.enable(2); scene.add(s.lights); }
   if (X) { s.snow = buildSnow(); scene.add(s.snow); s.train = buildTrain(); scene.add(s.train); updateTrain(0); }
   buildSantaHats();
   s.key = settings.theme; s.low = settings.quality === 'low';
@@ -3545,8 +3566,9 @@ function setTheme(key) {
   settings.theme = key; saveSettings();
   document.body.dataset.theme = key;
   if (!themeState.built) return;
-  buildTheme();
-  captureEnvironment();
+  // 広場パックを読みこんでから切り替える（だめな時は、もとの見た目で切り替える）
+  const go = () => { if (settings.theme === key) { buildTheme(); captureEnvironment(); } };
+  if (!PZ.on || pzHas(key)) go(); else pzPrepare(key).then(go, go);
 }
 function updateTheme(dt) {
   // 「HUNTER BOX」の看板は、まんなかのツリーにかくれないよう、見ている人の側に出す
@@ -4676,7 +4698,7 @@ function planInteriors() {
 // ---- 近くの店だけ中身を作る ----
 const interiorLoaded = new Map();
 function loadInterior(u) {
-  if (interiorLoaded.has(u.id)) return;
+  if (interiorLoaded.has(u.id) || (PZ.on && PZ_SHOPS.has(u.id))) return;
   const B = new Builder(false);
   buildFixtures(B, u.f, u.fx, false);
   const g = new THREE.Group();
@@ -4720,7 +4742,7 @@ function updateInteriors(dt, force) {
   }
   let budget = force ? 9999 : 3;
   for (const [, u] of want) {
-    if (interiorLoaded.has(u.id)) continue;
+    if (interiorLoaded.has(u.id) || (PZ.on && PZ_SHOPS.has(u.id))) continue;
     loadInterior(u);
     if (--budget <= 0) break;
   }
@@ -6597,6 +6619,7 @@ function captureEnvironment() {
   scene.environmentIntensity = RENDER.envK;
   renderer.toneMapping = tone;
   pm.dispose(); cubeRT.dispose(); scene.remove(cc);
+  pzCapture();
 }
 
 // ---- 後処理（隅の陰・光のにじみ・色の仕上げ） ----
@@ -6650,6 +6673,8 @@ function buildComposer() {
     g.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, radiusExponent: 1, rings: 2, samples: 16 });
     g.blendIntensity = 1.0;
     comp.addPass(g);
+    // 広場の細かい物（商品・葉・枝）は、影を焼き込んであるので下描きに入れない（軽くするため）。広場の中では、影が二重にならないように弱める
+    const gr = g.render.bind(g); g.render = (...a) => { g.blendIntensity = PZ.on ? THREE.MathUtils.clamp((Math.hypot(camera.position.x - 188, camera.position.z - 46) - 36) / 20, 0.25, 1) : 1; const k = camera.layers.mask; camera.layers.disable(1); camera.layers.disable(3); gr(...a); camera.layers.mask = k; };
     RENDER.gtao = g;
   }
   if (q.bloom) {
@@ -6671,25 +6696,29 @@ function resizeRender() {
   if (RENDER.composer) { RENDER.composer.setPixelRatio(renderer.getPixelRatio()); RENDER.composer.setSize(window.innerWidth, window.innerHeight); }
   if (REFL.rt) {
     const sz = renderer.getDrawingBufferSize(new THREE.Vector2());
-    REFL.rt.setSize(Math.max(2, Math.floor(sz.x * 0.5)), Math.max(2, Math.floor(sz.y * 0.5)));
+    const k = REFL.on ? 0.5 : Q().reflPz || 0.4;
+    REFL.rt.setSize(Math.max(2, Math.floor(sz.x * k)), Math.max(2, Math.floor(sz.y * k)));
   }
 }
 function setupReflection() {
   const q = Q();
   REFL.on = !!q.refl;
   if (!REFL.dummy) { REFL.dummy = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); REFL.dummy.needsUpdate = true; }
-  if (REFL.on && !REFL.rt) {
+  const want = REFL.on || !!q.reflPz;       // 画質「中」は、中央の広場の床だけに映りこみを出す
+  if (want && !REFL.rt) {
     REFL.rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
   }
-  if (!REFL.on && REFL.rt) { REFL.rt.dispose(); REFL.rt = null; }
-  REFL.uni.tRefl.value = REFL.on ? REFL.rt.texture : REFL.dummy;
-  REFL.uni.uReflOn.value = 0;
+  if (!want && REFL.rt) { REFL.rt.dispose(); REFL.rt = null; }
+  REFL.uni.tRefl.value = want ? REFL.rt.texture : REFL.dummy;
+  REFL.uni.uReflOn.value = 0; PZ.uRefl.value = 0;
   resizeRender();
 }
 const _rv1 = new THREE.Vector3(), _rv2 = new THREE.Vector3(), _rv3 = new THREE.Vector3();
 const _clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 function renderReflection() {
-  const pf = state === 'play' ? (player.ride ? -1 : player.f) : 0;
+  PZ.uRefl.value = 0;
+  const pf = state === 'play' ? (player.ride ? -1 : player.f) : 0, part = !REFL.on;     // part=画質「中」：広場の物だけを映す
+  if (part && (!PZ.on || camera.position.x < 150 || camera.position.x > 226 || camera.position.z < 12 || camera.position.z > 96)) return;
   if (pf < 0 || mapOpen) { REFL.uni.uReflOn.value = 0; return; }
   const Y = LEVEL[pf];
   camera.updateMatrixWorld();
@@ -6710,7 +6739,8 @@ function renderReflection() {
   REFL.uni.tRefl.value = REFL.dummy;
   REFL.uni.uReflOn.value = 0;
   const oldRT = renderer.getRenderTarget(), oldClip = renderer.clippingPlanes;
-  const oldSpray = spray.pts ? spray.pts.visible : false;
+  const oldSpray = spray.pts ? spray.pts.visible : false, oldBg = scene.background, oldMask = cam.layers.mask;
+  if (part) { cam.layers.set(2); scene.background = null; renderer.setClearColor(0x000000, 0); }
   if (spray.pts) spray.pts.visible = false;
   renderer.clippingPlanes = [_clipPlane];
   renderer.setRenderTarget(REFL.rt);
@@ -6721,20 +6751,482 @@ function renderReflection() {
   renderer.setRenderTarget(oldRT);
   renderer.clippingPlanes = oldClip;
   if (spray.pts) spray.pts.visible = oldSpray;
+  if (part) { scene.background = oldBg; cam.layers.mask = oldMask; }
   REFL.uni.uReflMat.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
   REFL.uni.tRefl.value = REFL.rt.texture;
   REFL.uni.uReflY.value = Y;
-  REFL.uni.uReflOn.value = 1;
+  REFL.uni.uReflOn.value = part ? 0 : 1; PZ.uRefl.value = 1;
 }
 function renderFrame(dt) {
   WATER_T.value += dt;
   renderer.info.reset();
-  if (REFL.on && REFL.rt) renderReflection(); else REFL.uni.uReflOn.value = 0;
+  if (REFL.rt) renderReflection(); else { REFL.uni.uReflOn.value = 0; PZ.uRefl.value = 0; }
   if (RENDER.composer) {
     if (RENDER.grade) RENDER.grade.uniforms.uTime.value += dt;
     RENDER.composer.render(dt);
   } else {
     renderer.render(scene, camera);
+  }
+}
+
+// ---------------------------------------------------------
+// 17a. 中央の吹き抜け広場パック（assets/plaza）
+//      前もって作っておいた細かい形と、焼き込んだ光を読みこみ、広場の範囲だけ見た目を差しかえる。
+//      当たり判定・マップの形・遊び方はそのまま。読みこめない時は、もとの見た目のまま遊べる
+// ---------------------------------------------------------
+const PZ = { on: false, ready: false, old: [], group: null, th: {}, files: new Map(), mats: new Map(), tex: new Map(), proto: new Map(), lm: { value: null }, lmTex: {}, env: null, boot: null, steps: null, lod: 0, uK: { value: 1 }, uSky: { value: null }, uDay: { value: 1 }, uRefl: { value: 0 } };
+const PZ_DIR = './assets/plaza/';
+const PZ_SHOPS = new Set();                       // 差しかえるお店（1F 北側の4店）の番号
+const pzShop = (u) => u.type === 'shop' && u.f === 0 && u.zf === 20 && u.x0 >= 160 && u.x1 <= 210;
+const pzIn = (x, z) => z > 20 && z < 88 && x > 160 && x < 214 && (x > 166 || z < 32);
+
+// 三角形を、広場の中と外に切り分ける。[中のBatch, 外のBatch] を返す
+function pzSplit(bt) {
+  const mk = () => { const b = new Batch(bt.mat); b.f = bt.f; b.ch = bt.ch; return b; };
+  const A = mk(), O = mk(), P = bt.p.a, N = bt.n.a, U = bt.u.a, C = bt.c.a, I = bt.i.a;
+  const mapA = new Map(), mapO = new Map();
+  const copy = (B, mp, i) => { let k = mp.get(i); if (k === undefined) { k = B.vert(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], N[i * 3], N[i * 3 + 1], N[i * 3 + 2], U[i * 2], U[i * 2 + 1], [C[i * 3], C[i * 3 + 1], C[i * 3 + 2]]); mp.set(i, k); } return k; };
+  const vtx = (i) => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2], N[i * 3], N[i * 3 + 1], N[i * 3 + 2], U[i * 2], U[i * 2 + 1], C[i * 3], C[i * 3 + 1], C[i * 3 + 2]];
+  const put = (B, poly) => { if (poly.length < 3) return; const k = poly.map((v) => B.vert(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], [v[8], v[9], v[10]])); for (let i = 1; i < k.length - 1; i++) B.tri(k[0], k[i], k[i + 1]); };
+  // ax=0(x) か 2(z) の値 v で切る。[大きい側, 小さい側]
+  const cut = (poly, ax, v) => {
+    const hi = [], lo = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length], da = a[ax] - v, db = b[ax] - v;
+      if (da >= 0) hi.push(a); if (da <= 0) lo.push(a);
+      if (da * db < 0) { const t = da / (da - db), m = a.map((q, k) => q + (b[k] - q) * t); hi.push(m); lo.push(m); }
+    }
+    return [hi, lo];
+  };
+  const inBox = (poly, x0, z0, x1, z1) => {      // 四角の中に入る部分は A へ。残りを返す
+    const rest = []; let p = poly, r;
+    [p, r] = cut(p, 0, x0); rest.push(r); [r, p] = cut(p, 0, x1); rest.push(r); [p, r] = cut(p, 2, z0); rest.push(r); [r, p] = cut(p, 2, z1); rest.push(r);
+    put(A, p);
+    return rest.filter((q) => q.length > 2 && (Math.max(...q.map((v) => v[0])) - Math.min(...q.map((v) => v[0])) > 1e-5 || Math.max(...q.map((v) => v[2])) - Math.min(...q.map((v) => v[2])) > 1e-5));
+  };
+  for (let t = 0; t < bt.i.l; t += 3) {
+    const a = I[t], b = I[t + 1], c = I[t + 2];
+    const xa = P[a * 3], xb = P[b * 3], xc = P[c * 3], za = P[a * 3 + 2], zb = P[b * 3 + 2], zc = P[c * 3 + 2];
+    const x0 = Math.min(xa, xb, xc), x1 = Math.max(xa, xb, xc), z0 = Math.min(za, zb, zc), z1 = Math.max(za, zb, zc), e = 0.002;
+    const out = x1 <= 160 + e || x0 >= 214 - e || z1 <= 20 + e || z0 >= 88 - e || (x1 <= 166 + e && z0 >= 32 - e);
+    if (out) { O.tri(copy(O, mapO, a), copy(O, mapO, b), copy(O, mapO, c)); continue; }
+    const inn = (x0 >= 166 - e && x1 <= 214 + e && z0 >= 20 - e && z1 <= 88 + e) || (x0 >= 160 - e && x1 <= 166 + e && z0 >= 20 - e && z1 <= 32 + e);
+    if (inn) { A.tri(copy(A, mapA, a), copy(A, mapA, b), copy(A, mapA, c)); continue; }
+    let left = inBox([vtx(a), vtx(b), vtx(c)], 166, 20, 214, 88);
+    left = left.flatMap((q) => inBox(q, 160, 20, 166, 32));
+    for (const q of left) put(O, q);
+  }
+  return [A, O];
+}
+
+// ---- ファイルの読みこみ ----
+async function pzFetch(name) {
+  if (PZ.files.has(name)) return PZ.files.get(name);
+  const r = await fetch(PZ_DIR + name + '.bin');
+  if (!r.ok || typeof DecompressionStream === 'undefined') throw new Error('plaza: ' + name);
+  const buf = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const n = new DataView(buf).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
+  const o = { head, d: new Uint8Array(buf, 4 + n), p: 0 };
+  PZ.files.set(name, o);
+  return o;
+}
+// 差分でしまってある数の列をもとに戻す（n=個数 k=1個あたりの数 b=バイト数 w=書きこむ間隔）
+function pzPlanes(o, n, k, b, T, w) {
+  w = w || k;
+  const N = n * k, D = o.d, p = o.p, out = new T(n * w);
+  for (let c = 0; c < k; c++) {
+    let v = 0;
+    for (let i = 0, q = p + c * n; i < n; i++, q++) {
+      let d = D[q]; if (b > 1) { d |= D[q + N] << 8; if (b > 2) d |= (D[q + N * 2] << 16) | (D[q + N * 3] << 24); }
+      v = (v + d) | 0; out[i * w + c] = v;
+    }
+  }
+  o.p += N * b;
+  return out;
+}
+function pzImg(url, srgb, repeat, half) {
+  if (PZ.tex.has(url)) return PZ.tex.get(url);
+  const p = new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => {
+      let src = im;
+      if (half) { const c = makeCanvas(im.width >> 1, im.height >> 1), g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); src = c; }
+      const t = new THREE.Texture(src);
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.flipY = false;
+      if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = Math.min(Q().aniso, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true;
+      res(t);
+    };
+    im.onerror = () => rej(new Error('plaza: ' + url));
+    im.src = PZ_DIR + url;
+  });
+  PZ.tex.set(url, p);
+  return p;
+}
+
+// ---- 材質：光は焼き込みだけを使い、つや（映り込み）だけをその場で計算する ----
+const PZ_SPEC = {          // tex=画像 s=画像の細かさ rough=ざらつきの倍率 refl=床の映り込み n=でこぼこの強さ
+  std: {}, tile: { tex: 'tile', refl: 1, n: 0.5 }, stone: { tex: 'stone', refl: 1, n: 0.3 }, oak: { tex: 'oak', n: 0.6 }, plank: { tex: 'plank', s: 1 / 2, refl: 0.6, n: 0.6 }, fabric: { tex: 'fabric', s: 3, n: 1 },
+  prod: { tex: 'prod', plain: 1 }, art: { tex: 'art', plain: 1, off: 1 }, leaf: { tex: 'leaf', plain: 1, cut: 1 }, needle: { tex: 'fir', plain: 1, cut: 1, alpha: 0.42 }, cut: { cut: 1 }, step: { step: 1 }, poster: { poster: 1 }, artg: { tex: 'art', plain: 1, glow: 1 },
+  lane: { tex: 'plank', s: 1 / 2, refl: 0.6, n: 0.6, off: 2 }, carp: { tex: 'carpet', s: 2, n: 0.8, off: 2 }, band: { tex: 'stone', refl: 1, n: 0.3, off: 1 }, trim: { refl: 0.6, off: 3 },      // 床の帯・じゅうたん（off=手前に寄せる強さ）
+};
+const PZ_VERT = `
+  attribute vec4 aCol; attribute vec4 aIrr; centroid varying vec4 vPC; centroid varying vec4 vPI; varying vec3 vPW;
+  #ifdef USE_INSTANCING
+    attribute vec3 iTint; attribute vec3 iIrr;
+  #endif
+  #ifdef PZ_LM
+    attribute vec2 aLm; centroid varying vec2 vPL;
+  #endif
+  #ifdef PZ_REFL
+    uniform mat4 uReflMat; varying vec4 vReflUv;
+  #endif`;
+const PZ_FRAG = `
+  centroid varying vec4 vPC; centroid varying vec4 vPI; varying vec3 vPW; uniform float uPzK; uniform sampler2D uPzLM;
+  #ifdef PZ_LM
+    centroid varying vec2 vPL;
+  #endif
+  #ifdef PZ_REFL
+    uniform sampler2D tRefl; uniform float uReflY; uniform float uReflOnP; uniform float uReflStr; varying vec4 vReflUv;
+  #endif
+  ${SAFE_COL}
+  vec3 pzDec(vec3 s) { s = clamp(s, 0.0, 0.9); s *= s; return s / max(vec3(0.004), 1.0 - s); }
+  // 部屋の形に合わせて、映り込みの向きを直す
+  vec3 pzBox(vec3 r) {
+    vec3 a = (vec3(214.0, 17.8, 88.0) - vPW) / r, b = (vec3(166.0, 0.0, 20.0) - vPW) / r, m = max(a, b);
+    float t = max(0.5, min(min(m.x, m.y), m.z));
+    return normalize(vPW + r * t - vec3(190.0, 7.5, 58.0));
+  }`;
+function pzMaterial(kind, lm) {
+  const key = kind + (lm ? '|lm' : '');
+  if (PZ.mats.has(key)) return PZ.mats.get(key);
+  const sp = PZ_SPEC[kind] || {};
+  let m;
+  if (kind === 'glow' || kind === 'poster' || kind === 'artg') {
+    m = new THREE.MeshBasicMaterial({ color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });      // 絵や光る面は、下の板よりほんの少し手前に描く
+    if (kind === 'poster') m.map = MAT.poster.map;
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCol; centroid varying vec4 vPC;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPC = aCol;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\ncentroid varying vec4 vPC;').replace('#include <map_fragment>', `#include <map_fragment>\ndiffuseColor.rgb *= vPC.rgb * vPC.rgb * ${kind === 'glow' ? '8.0' : kind === 'poster' ? '1.25' : '1.6'};`);
+    };
+    m.customProgramCacheKey = () => 'pzb' + kind;
+    if (sp.tex) pzImg('tex/' + sp.tex + '.webp', true, false).then((t) => { m.map = t; m.needsUpdate = true; }, () => {});
+  } else if (kind === 'glass') {
+    m = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.02, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPW;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvPW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + PZ_FRAG.replace('centroid varying vec4 vPC; centroid varying vec4 vPI;', ''))
+        .replace('#include <opaque_fragment>', `
+          vec3 gv = normalize(vViewPosition), gn = normalize(vNormal); if (dot(gn, gv) < 0.0) gn = -gn;
+          float gf = 0.04 + 0.96 * pow(1.0 - clamp(dot(gn, gv), 0.0, 1.0), 5.0);
+          vec3 gr = pzBox(inverseTransformDirection(reflect(-gv, gn), viewMatrix));
+          outgoingLight = min(textureCubeUV(envMap, gr, 0.03).rgb, vec3(6.0)) * min(1.0, gf * 1.5) + vec3(0.010, 0.016, 0.014);
+          diffuseColor.a = clamp(gf + 0.07, 0.0, 0.9);
+          #include <opaque_fragment>`);
+    };
+    m.customProgramCacheKey = () => 'pzglass';
+  } else if (kind === 'sky') {
+    m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false });
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uSky = PZ.uSky; sh.uniforms.uDay = PZ.uDay;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPW;').replace('#include <project_vertex>', '#include <project_vertex>\nvPW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPW; uniform sampler2D uSky; uniform float uDay;').replace('#include <map_fragment>', `
+        vec3 d = normalize(vPW - cameraPosition); float h = max(d.y, 0.05); vec2 q = d.xz / (h + 0.25) * 0.22 + 0.5;
+        vec3 c = texture2D(uSky, q).rgb;
+        diffuseColor.rgb = uDay > 0.5 ? mix(vec3(0.30, 0.55, 0.98), vec3(1.25), smoothstep(0.35, 0.95, c.r)) * mix(1.9, 1.35, h) : mix(vec3(0.012, 0.022, 0.065), vec3(0.03, 0.045, 0.10), 1.0 - h) + c * c * 0.5;`);
+    };
+    m.customProgramCacheKey = () => 'pzsky';
+  } else {
+    m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1 });
+    m.defines = Object.assign(m.defines || {}, { STANDARD: '' });
+    if (lm) m.defines.PZ_LM = '';
+    if (sp.refl) m.defines.PZ_REFL = '';
+    if (sp.cut) m.side = THREE.DoubleSide;
+    if (sp.alpha) { m.alphaTest = sp.alpha; m.alphaToCoverage = true; }       // 葉の絵のすける部分（ふちはなめらかに）
+    if (sp.off) { m.polygonOffset = true; m.polygonOffsetFactor = -sp.off; m.polygonOffsetUnits = -sp.off * 2; }
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uPzK = PZ.uK; sh.uniforms.uPzLM = PZ.lm;
+      if (sp.refl) { Object.assign(sh.uniforms, REFL.uni); sh.uniforms.uReflStr = { value: sp.refl }; sh.uniforms.uReflOnP = PZ.uRefl; }
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + PZ_VERT)
+        .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+          vec4 pw4 = vec4(transformed, 1.0); vPC = aCol; vPI = aIrr;
+          #ifdef USE_INSTANCING
+            // ひな形：置いた場所の光 × 形の中での明るさの差
+            pw4 = instanceMatrix * pw4; vPC.rgb *= iTint;
+            vec3 pzI = iIrr * iIrr; pzI = pzI / max(vec3(0.004), 1.0 - pzI) * aIrr.r * aIrr.r * 4.0; vPI.rgb = sqrt(pzI / (1.0 + pzI));
+          #endif
+          pw4 = modelMatrix * pw4; vPW = pw4.xyz;
+          #ifdef PZ_LM
+            vPL = aLm;
+          #endif
+          #ifdef PZ_REFL
+            vReflUv = uReflMat * pw4;
+          #endif`);
+      const tail = `
+        vec3 pzL = pzDec(vPI.rgb);
+        #ifdef PZ_LM
+          pzL = pzDec(texture2D(uPzLM, vPL).rgb);
+        #endif
+        pzL *= uPzK * vec3(0.94, 1.0, 1.12);        // 電球色が強くなりすぎないように、少しだけ白へ寄せる
+        vec3 pV = normalize(vViewPosition), pN = normal;
+        float pLum = dot(pzL, vec3(0.3, 0.5, 0.2));
+        reflectedLight.indirectDiffuse = pzL * material.diffuseColor;
+        vec3 pR = inverseTransformDirection(reflect(-pV, pN), viewMatrix);
+        vec3 pS = textureCubeUV(envMap, pzBox(pR), material.roughness).rgb;
+        float pOcc = clamp(pLum * 1.7 + 0.06, 0.0, 1.0); pOcc = mix(pOcc, sqrt(pOcc), metalnessFactor);
+        pS *= pOcc;
+        #ifdef PZ_REFL
+          if (uReflOnP > 0.5 && abs(vPW.y - uReflY) < 0.035) {
+            vec2 ruv = vReflUv.xy / vReflUv.w + (normal.xy - nonPerturbedNormal.xy) * 0.03;
+            vec4 rt = textureLod(tRefl, ruv, clamp(material.roughness * 11.0, 0.0, 5.0)); float ra = clamp(rt.a, 0.0, 1.0);
+            pS = mix(pS, safeCol(rt.rgb) / max(ra, 0.05), uReflStr * ra);
+          }
+          float pF = 0.055 + 0.80 * pow(1.0 - clamp(dot(pN, pV), 0.0, 1.0), 4.2);
+          reflectedLight.indirectSpecular = pS * pF * (1.0 - material.roughness * 0.7);
+          reflectedLight.indirectDiffuse *= 1.0 - pF * 0.55;
+        #else
+          reflectedLight.indirectSpecular = pS * EnvironmentBRDF(pN, pV, material.specularColor, material.specularF90, material.roughness);
+        #endif`;
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + PZ_FRAG)
+        .replace('#include <color_fragment>', 'diffuseColor.rgb *= vPC.rgb * vPC.rgb;')
+        .replace('#include <roughnessmap_fragment>', `float roughnessFactor = vPC.a;
+          #ifdef USE_NORMALMAP
+            vec3 pzT = texture2D(normalMap, vNormalMapUv).xyz; roughnessFactor *= pzT.b;
+          #endif`)
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPI.a;')
+        .replace('#include <normal_fragment_maps>', `
+          #ifdef USE_NORMALMAP
+            vec3 mapN = vec3((pzT.xy * 2.0 - 1.0) * normalScale, 0.0); mapN.z = sqrt(max(0.05, 1.0 - dot(mapN.xy, mapN.xy))); normal = normalize(tbn * mapN);
+          #endif`)
+        .replace('#include <lights_fragment_begin>', '').replace('#include <lights_fragment_maps>', '').replace('#include <lights_fragment_end>', tail).replace('#include <aomap_fragment>', '');
+    };
+    m.customProgramCacheKey = () => 'pz' + key;
+    m.userData.sp = sp;
+    if (sp.step) m.map = pzStepTex();
+    if (sp.tex) {
+      const s = sp.s || 1;
+      pzImg('tex/' + sp.tex + '.webp', true, !sp.plain).then((t) => { if (s !== 1) { t = t.clone(); t.repeat.set(s, s); t.needsUpdate = true; } m.map = t; m.needsUpdate = true; }, () => {});
+      if (sp.n) { m.normalScale.set(sp.n, sp.n); pzImg('tex/' + sp.tex + '_n.webp', false, true).then((t) => { if (s !== 1) { t = t.clone(); t.repeat.set(s, s); t.needsUpdate = true; } m.normalMap = t; m.needsUpdate = true; }, () => {}); }
+    }
+  }
+  if (m.isMeshStandardMaterial) m.envMap = PZ.env || RENDER.roomEnv;
+  PZ.mats.set(key, m);
+  return m;
+}
+
+// エスカレーターのふみ板の絵（上半分=ふみ板のみぞと黄色いふち / 下半分=けこみ）
+function pzStepTex() {
+  if (TEX.pzStep) return TEX.pzStep;
+  return (TEX.pzStep = canvasTex(512, 256, (g) => {
+    g.fillStyle = '#85898e'; g.fillRect(0, 0, 512, 256);
+    for (let i = 0; i < 64; i++) { g.fillStyle = '#4c4f53'; g.fillRect(i * 8 + 5, 0, 3, 256); g.fillStyle = '#a9adb2'; g.fillRect(i * 8, 0, 1, 256); }
+    g.fillStyle = '#e3b21c'; g.fillRect(0, 114, 512, 14); g.fillRect(0, 0, 12, 128); g.fillRect(500, 0, 12, 128);
+    const h = g.createLinearGradient(0, 128, 0, 256); h.addColorStop(0, 'rgba(0,0,0,0.05)'); h.addColorStop(1, 'rgba(0,0,0,0.6)'); g.fillStyle = h; g.fillRect(0, 128, 512, 128);
+  }));
+}
+// 動くふみ板（立体）。広場の4台ぶんを、まとめて1つの形で描く
+const PZ_STEP_N = 34;
+function pzSteps() {
+  const g = new THREE.BufferGeometry(), w = 0.694, d = 0.198, P = [], N = [], U = [], I = [];
+  const quad = (a, n, u) => { const b = P.length / 3; for (let i = 0; i < 4; i++) { P.push(...a[i]); N.push(...n); U.push(...u[i]); } I.push(b, b + 1, b + 2, b, b + 2, b + 3); };
+  // 下り側（-z）がけこみ。けこみは少しだけ奥へ丸く引っこむ
+  quad([[-w, 0, d], [w, 0, d], [w, 0, -d], [-w, 0, -d]], [0, 1, 0], [[0, 1], [1, 1], [1, 0.502], [0, 0.502]]);
+  quad([[-w, 0, -d], [w, 0, -d], [w, -0.12, -d + 0.012], [-w, -0.12, -d + 0.012]], [0, 0, -1], [[0, 0.498], [1, 0.498], [1, 0.25], [0, 0.25]]);
+  quad([[-w, -0.12, -d + 0.012], [w, -0.12, -d + 0.012], [w, -0.235, -d + 0.045], [-w, -0.235, -d + 0.045]], [0, -0.27, -0.96], [[0, 0.25], [1, 0.25], [1, 0], [0, 0]]);
+  const n = P.length / 3, C = new Uint8Array(n * 4), L = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) { C[i * 4] = C[i * 4 + 1] = C[i * 4 + 2] = 255; C[i * 4 + 3] = 105; const k = i < 4 ? 128 : i < 8 ? 108 : 66; L[i * 4] = L[i * 4 + 1] = L[i * 4 + 2] = k; L[i * 4 + 3] = 150; }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  g.setAttribute('aCol', new THREE.BufferAttribute(C, 4, true)); g.setAttribute('aIrr', new THREE.BufferAttribute(L, 4, true)); g.setIndex(I);
+  const sites = ESC_SITES.filter((s) => s.id === 'P1' || s.id === 'P2'), M = sites.length * 2 * 2 * PZ_STEP_N;
+  g.setAttribute('iTint', new THREE.InstancedBufferAttribute(new Uint8Array(M * 3).fill(255), 3, true)); g.setAttribute('iIrr', new THREE.InstancedBufferAttribute(new Uint8Array(M * 3), 3, true));
+  const mat = pzMaterial('step', false); mat.side = THREE.DoubleSide;
+  const m = new THREE.InstancedMesh(g, mat, M); m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  m.userData.sites = sites; m.userData.t = 0;
+  for (let i = 0; i < M; i++) { m.instanceMatrix.array[i * 16 + 15] = 1; }
+  return m;
+}
+function pzStepsMove(dt) {
+  const m = PZ.steps; if (!m || !PZ.on) return;
+  const L = PZ_STEP_N * 0.4, A = m.instanceMatrix.array; let i = 0;
+  m.userData.t = (m.userData.t + dt * CONFIG.escalatorBelt) % 0.4;
+  for (const s of m.userData.sites) for (const from of [0, 1]) {
+    const y0 = LEVEL[from], rise = LEVEL[from + 1] - y0;
+    for (const lane of [-1, 1]) for (let k = 0; k < PZ_STEP_N; k++, i++) {
+      const p = 0.2 + ((k * 0.4 + (lane < 0 ? m.userData.t : 0.4 - m.userData.t)) % L), q = lane * 0.85, o = i * 16;
+      const y = y0 + (escProf(p - 0.18, rise) + escProf(p, rise) + escProf(p + 0.18, rise)) / 3 + 0.04;
+      A[o] = -s.uz; A[o + 5] = 1; A[o + 8] = 0; A[o + 10] = s.uz; A[o + 12] = s.sx + s.ux * p + s.nx * q; A[o + 13] = y; A[o + 14] = s.sz + s.uz * p + s.nz * q;
+    }
+  }
+  m.instanceMatrix.needsUpdate = true;
+}
+
+// ---- 形を組み立てる（part: all=共通 / green / xmas=テーマごとの飾り） ----
+function pzBuild(part) {
+  const o = PZ.files.get(part), H = o.head.meshes, G = [];
+  o.p = 0;
+  for (const h of H) G.push({ h, g: new THREE.BufferGeometry() });
+  for (const { h, g } of G) { const a = pzPlanes(o, h.n, 3, 2, Uint16Array, 4); g.setAttribute('position', new THREE.BufferAttribute(a, 4, true)); }
+  for (const { h, g } of G) g.setAttribute('normal', new THREE.BufferAttribute(pzPlanes(o, h.n, 3, 1, Int8Array, 4), 4, true));
+  for (const q of G) { q.c = pzPlanes(o, q.h.n, 5, 1, Uint8Array); }
+  for (const { h, g } of G) if (h.u) { const a = pzPlanes(o, h.n, 2, 2, Uint16Array), f = new Float32Array(h.n * 2); for (let i = 0; i < h.n; i++) { f[i * 2] = h.u[0] + a[i * 2] / 65535 * h.u[2]; f[i * 2 + 1] = h.u[1] + a[i * 2 + 1] / 65535 * h.u[3]; } g.setAttribute('uv', new THREE.BufferAttribute(f, 2)); }
+  for (const { h, g } of G) if (h.b === 'lm') g.setAttribute('aLm', new THREE.BufferAttribute(pzPlanes(o, h.n, 2, 2, Uint16Array), 2, true));
+  for (const { h, g } of G) { const a = pzPlanes(o, h.t * 3, 1, 4, Uint32Array); g.setIndex(new THREE.BufferAttribute(h.n < 65536 ? new Uint16Array(a) : a, 1)); }
+  const grp = new THREE.Group(), prot = []; grp.name = 'plaza-' + part; grp.userData.prot = prot;
+  for (const { h, g, c } of G) {
+    const col = new Uint8Array(h.n * 4), irr = new Uint8Array(h.n * 4);
+    for (let i = 0; i < h.n; i++) { col[i * 4] = c[i * 5]; col[i * 4 + 1] = c[i * 5 + 1]; col[i * 4 + 2] = c[i * 5 + 2]; col[i * 4 + 3] = c[i * 5 + 3]; irr[i * 4 + 3] = c[i * 5 + 4]; }
+    g.setAttribute('aCol', new THREE.BufferAttribute(col, 4, true));
+    if (h.b === 'vx' || h.b === 'lm') g.setAttribute('aIrr', new THREE.BufferAttribute(irr, 4, true));
+    const e = h.hi.map((v, i) => (v - h.o[i]) / h.s);
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(...e)); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
+    const pc = h.c[0] === '@';
+    const m = new THREE.Mesh(g, pzMaterial(h.m, h.b === 'lm'));
+    if (pc) { const nm = h.c.slice(1); m.userData.h = h; if (!PZ.proto.has(nm)) PZ.proto.set(nm, []); PZ.proto.get(nm).push(m); m.position.set(...h.o); m.scale.setScalar(h.s); m.updateMatrix(); prot.push(m); continue; }
+    m.position.set(...h.o); m.scale.setScalar(h.s); m.updateMatrix(); m.matrixAutoUpdate = false; m.userData.c = h.c; m.userData.h = h;
+    if (h.m === 'glass') m.renderOrder = 2; else m.layers.enable(2);
+    grp.add(m);
+  }
+  grp.userData.insts = pzInsts(o, grp);
+  grp.updateMatrixWorld(true);
+  return grp;
+}
+// 同じ形をたくさん置く物（商品・葉・枝・玉かざりなど）。画質に合わせて数を減らせるよう、順番をまんべんなく混ぜる
+const PZ_THIN = /^(fir|lv|ivy|euca|fl$|orn)/;
+const PZ_LOWPLANT = /^(cala|alo|ant|soil|succ)/;
+const PZ_NOLOW = /^(h_|fir|orn|bow|euca|fl$|spot|cala|alo|ant|pach|soil|tag|price|lv|succ)/;
+// ひな形を、同じ大きさ・平均の色の箱に置きかえた物
+function pzLowBox(name) {
+  const L = PZ.proto.get(name); if (!L) return null;
+  if (L.low) return L.low;
+  const bb = new THREE.Box3(), c = [0, 0, 0, 0]; let n = 0;
+  for (const p of L) {
+    bb.union(p.geometry.boundingBox.clone().applyMatrix4(p.matrix));
+    const a = p.geometry.attributes.aCol; for (let i = 0; i < a.count; i++) { for (let k = 0; k < 4; k++) c[k] += a.array[i * 4 + k]; n++; }
+  }
+  const g = new THREE.BoxGeometry(1, 1, 1), m = g.attributes.position.count, C = new Uint8Array(m * 4), I = new Uint8Array(m * 4), up = g.attributes.normal;
+  for (let i = 0; i < m; i++) { for (let k = 0; k < 4; k++) C[i * 4 + k] = Math.min(255, c[k] / n * (k < 3 ? 1.12 : 1)); I[i * 4] = Math.min(255, (up.getY(i) > 0.5 ? 158 : 134) * (/^(mug|bowl|plates)/.test(name) ? 1.6 : 1)); }      // 食器は、つやのぶん少し明るく
+  g.setAttribute('aCol', new THREE.BufferAttribute(C, 4, true)); g.setAttribute('aIrr', new THREE.BufferAttribute(I, 4, true));
+  const s = bb.getSize(new THREE.Vector3()).multiplyScalar(0.92), o = bb.getCenter(new THREE.Vector3());
+  return (L.low = { g, m: new THREE.Matrix4().makeScale(s.x, s.y, s.z).setPosition(o) });
+}
+function pzInsts(o, grp) {
+  const list = o.head.insts || [], out = [];
+  const M = list.map((q) => { const a = new Float32Array(o.d.slice(o.p, o.p + q.n * 48).buffer); o.p += q.n * 48; return a; });
+  const T = list.map((q) => pzPlanes(o, q.n, 3, 1, Uint8Array));
+  const mi = new THREE.Matrix4(), mm = new THREE.Matrix4();
+  list.forEach((q, j) => {
+    const a = M[j], ord = Array.from({ length: q.n }, (_, i) => i), it = { q, ord, irr: new THREE.InstancedBufferAttribute(new Uint8Array(q.n * 3), 3, true), meshes: [] };
+    if (PZ_THIN.test(q.p)) ord.sort((x, y) => ((x * 0.6180339887) % 1) - ((y * 0.6180339887) % 1));
+    const tint = new Uint8Array(q.n * 3); ord.forEach((s, i) => { for (let c = 0; c < 3; c++) tint[i * 3 + c] = T[j][s * 3 + c]; });
+    const tA = new THREE.InstancedBufferAttribute(tint, 3, true);
+    for (const pr of PZ.proto.get(q.p) || []) {
+      const g = new THREE.BufferGeometry(); for (const k in pr.geometry.attributes) g.setAttribute(k, pr.geometry.attributes[k]); g.setIndex(pr.geometry.index); g.boundingBox = pr.geometry.boundingBox; g.boundingSphere = pr.geometry.boundingSphere;
+      g.setAttribute('iTint', tA); g.setAttribute('iIrr', it.irr);
+      const m = new THREE.InstancedMesh(g, pr.material, q.n);
+      ord.forEach((s, i) => { const b = s * 12; mi.set(a[b], a[b + 1], a[b + 2], a[b + 9], a[b + 3], a[b + 4], a[b + 5], a[b + 10], a[b + 6], a[b + 7], a[b + 8], a[b + 11], 0, 0, 0, 1); mm.multiplyMatrices(mi, pr.matrix); m.setMatrixAt(i, mm); });
+      m.matrixAutoUpdate = false; m.computeBoundingSphere(); m.userData.c = q.c; m.userData.n = q.n; m.userData.p = q.p; m.userData.thin = PZ_THIN.test(q.p); m.userData.inst = 1;
+      if ((/p$/.test(q.c) && q.c[0] === 's') || (q.c[0] === 'f' && (m.userData.thin || +q.c[1] > 0))) m.layers.set(1); else if (/^fir/.test(q.p)) { m.layers.set(3); m.layers.enable(2); } else m.layers.enable(2);       // 店の商品と手すりの葉は、床の映り込みには描かない（軽くするため）
+      grp.add(m); it.meshes.push(m);
+    }
+    const lo = q.c[0] === 's' && !PZ_NOLOW.test(q.p) && pzLowBox(q.p);
+    if (lo) {                       // 遠くから見る時の、かんたんな箱
+      const g = new THREE.BufferGeometry(); for (const k in lo.g.attributes) g.setAttribute(k, lo.g.attributes[k]); g.setIndex(lo.g.index);
+      g.setAttribute('iTint', tA); g.setAttribute('iIrr', it.irr);
+      const m = new THREE.InstancedMesh(g, pzMaterial('std', false), q.n);
+      ord.forEach((s, i) => { const b = s * 12; mi.set(a[b], a[b + 1], a[b + 2], a[b + 9], a[b + 3], a[b + 4], a[b + 5], a[b + 10], a[b + 6], a[b + 7], a[b + 8], a[b + 11], 0, 0, 0, 1); m.setMatrixAt(i, mm.multiplyMatrices(mi, lo.m)); });
+      m.matrixAutoUpdate = false; m.computeBoundingSphere(); m.userData.c = q.c; m.userData.n = q.n; m.userData.inst = 1; m.userData.low = 1; m.visible = false;
+      for (const k of it.meshes) k.userData.hasLow = 1;
+      grp.add(m);
+    } else if (q.c[0] === 's' && /^h_/.test(q.p)) for (const k of it.meshes) k.userData.hasLow = 1;      // ハンガーは遠くでは描かない
+    out.push(it);
+  });
+  return out;
+}
+// テーマごとの焼き込みの光を、頂点に入れる
+function pzLight(theme) {
+  const o = PZ.files.get('light_' + theme); o.p = 0;
+  for (const part of ['all', theme]) for (const m of PZ.th[part].children) {
+    const h = m.userData.h; if (!h || h.b !== 'vx' || ['glow', 'glass', 'sky', 'halo'].includes(h.m)) continue;
+    const a = pzPlanes(o, h.n, 3, 1, Uint8Array), t = m.geometry.attributes.aIrr;
+    for (let i = 0; i < h.n; i++) { t.array[i * 4] = a[i * 3]; t.array[i * 4 + 1] = a[i * 3 + 1]; t.array[i * 4 + 2] = a[i * 3 + 2]; }
+    t.needsUpdate = true;
+  }
+  // ひな形：形の中での明るさの差 → 置いた場所ごとの光
+  for (const part of ['all', theme]) {
+    for (const m of PZ.th[part].userData.prot) {
+      const h = m.userData.h; if (h.b !== 'vx' || ['glow', 'glass', 'sky', 'halo'].includes(h.m)) continue;
+      const a = pzPlanes(o, h.n, 1, 1, Uint8Array), t = m.geometry.attributes.aIrr;
+      for (let i = 0; i < h.n; i++) t.array[i * 4] = a[i];
+      t.needsUpdate = true;
+    }
+    for (const it of PZ.th[part].userData.insts) { const a = pzPlanes(o, it.q.n, 3, 1, Uint8Array); it.ord.forEach((s, i) => { for (let c = 0; c < 3; c++) it.irr.array[i * 3 + c] = a[s * 3 + c]; }); it.irr.needsUpdate = true; }
+  }
+  if (!PZ.steps) { PZ.steps = pzSteps(); PZ.steps.layers.enable(2); PZ.group.add(PZ.steps); }
+  const e = theme === 'green' ? 178 : 142, ia = PZ.steps.geometry.attributes.iIrr; for (let i = 0; i < ia.count; i++) { ia.array[i * 3] = e; ia.array[i * 3 + 1] = e - 3; ia.array[i * 3 + 2] = e - 8; } ia.needsUpdate = true;
+}
+async function pzPrepare(theme) {
+  await Promise.all([pzFetch('all'), pzFetch(theme), pzFetch('light_' + theme), pzImg('lm_' + theme + '.webp', false, false, settings.quality === 'low').then((t) => { PZ.lmTex[theme] = t; }),
+    pzImg('tex/leaf.webp', true, false), pzImg('tex/art.webp', true, false),
+    ...['tile', 'stone', 'oak', 'plank', 'fabric'].flatMap((n) => [pzImg('tex/' + n + '.webp', true, true), pzImg('tex/' + n + '_n.webp', false, true)])]);
+}
+// 読みこみ終わっているテーマに合わせて、広場を差しかえる（だめな時はもとの見た目に戻す）
+function pzApply(theme) {
+  const ok = PZ.files.has('all') && PZ.files.has(theme) && PZ.files.has('light_' + theme) && PZ.lmTex[theme];
+  if (ok) {
+    if (!PZ.group) { PZ.group = new THREE.Group(); scene.add(PZ.group); }
+    for (const p of ['all', theme]) if (!PZ.th[p]) { PZ.th[p] = pzBuild(p); PZ.group.add(PZ.th[p]); }
+    for (const p in PZ.th) PZ.th[p].visible = p === 'all' || p === theme;
+    pzLight(theme);
+    PZ.lm.value = PZ.lmTex[theme]; PZ.uDay.value = theme === 'green' ? 1 : 0;
+  }
+  PZ.on = !!ok;
+  if (PZ.group) PZ.group.visible = PZ.on;
+  for (const m of PZ.old) m.visible = !PZ.on;
+  return PZ.on;
+}
+const pzPart = (theme) => (PZ.on ? PZ.files.get(theme).head.points.concat(PZ.files.get('all').head.points) : []);
+// 広場のまんなかで撮った360度画像（つやの映り込み用）
+function pzCapture() {
+  if (!PZ.on) return;
+  const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), cc = new THREE.CubeCamera(0.3, 200, rt);
+  cc.position.set(190, 7.5, 58); scene.add(cc);
+  const pm = new THREE.PMREMGenerator(renderer), tone = renderer.toneMapping, hid = [themeState.snow, ...Object.values(PZ.th).flatMap((g) => g.children.filter((m) => m.userData.c === 'tree' && m.visible))].filter(Boolean), rf = REFL.uni.uReflOn.value;
+  renderer.toneMapping = THREE.NoToneMapping; REFL.uni.uReflOn.value = 0; for (const o of hid) o.visible = false;
+  for (const m of PZ.mats.values()) if (m.isMeshStandardMaterial) { m.envMap = RENDER.roomEnv; m.envMapIntensity = 0.5; }
+  const px = LIGHT_U.uPx.value; LIGHT_U.uPx.value = 230;       // 電飾の粒も映りこませる
+  cc.update(renderer, scene);
+  LIGHT_U.uPx.value = px;
+  const env = pm.fromCubemap(rt.texture).texture, old = PZ.env;
+  PZ.env = env;
+  for (const m of PZ.mats.values()) if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = 1; }
+  if (old) old.dispose();
+  for (const o of hid) o.visible = true;
+  renderer.toneMapping = tone; REFL.uni.uReflOn.value = rf; pm.dispose(); rt.dispose(); scene.remove(cc);
+}
+// テーマや画質が変わった時に、画像と明るさを合わせる
+const pzHas = (theme) => PZ.files.has(theme) && PZ.files.has('light_' + theme) && !!PZ.lmTex[theme];
+const PZ_K = { green: 1.03, xmas: 1.05 };
+function pzLook() {
+  PZ.uK.value = PZ_K[settings.theme]; PZ.uSky.value = MAT.skylight.map;
+  for (const [k, m] of PZ.mats) if (k === 'poster') { m.map = MAT.poster.map; m.needsUpdate = true; }
+  if (PZ.on) for (const id of PZ_SHOPS) unloadInterior(id);
+  camera.layers.enable(1); camera.layers.enable(3); REFL.cam.layers.enable(3); PZ.lod = 0; pzLod(0);
+}
+// 見ている場所と画質に合わせて、こまかい物を減らす（遠い時の商品・葉など）
+const PZ_FAR = { low: [34, 60, 0.45, 5], mid: [54, 90, 0.7, 8], high: [80, 130, 1, 12] };     // 商品が見える距離・店が見える距離・葉の量・商品を細かく描く距離
+function pzLod(dt) {
+  if (!PZ.on || (PZ.lod -= dt) > 0) return;
+  PZ.lod = 0.15;
+  const [ds, da, k, dl] = PZ_FAR[settings.quality] || PZ_FAR.mid, c = camera.position, d = Math.hypot(c.x - 190, c.z - 54), dn = Math.hypot(Math.max(160 - c.x, 0, c.x - 210), Math.max(c.z - 20, 0)) , kk = k * (d > 60 ? 0.6 : 1);
+  for (const p in PZ.th) for (const m of PZ.th[p].children) {
+    const ch = m.userData.c;
+    if (ch[0] === 's') {
+      m.visible = m.userData.inst ? dn < ds && c.y < 9 : dn < da && c.y < 13;
+      if (m.visible && (m.userData.low || m.userData.hasLow)) { const b = m.boundingSphere, far = Math.hypot(b.center.x - c.x, b.center.z - c.z) - b.radius > dl; m.visible = far === !!m.userData.low; }
+    } else if (m.userData.inst) {
+      m.visible = d < da + 24 && !(PZ_LOWPLANT.test(m.userData.p) && +ch[1] > 0 && ch[0] === 'f' && c.y < LEVEL[+ch[1]]);      // 上の階の低い植えこみは、下からは見えないので描かない
+      if (m.userData.thin) { const b = m.boundingSphere, e = ch[0] === 'f' && !/^orn/.test(m.userData.p) && b.center.distanceTo(c) > b.radius + 7 ? 0.55 : 1; m.count = Math.max(1, Math.ceil(m.userData.n * kk * e)); }
+    }
   }
 }
 
@@ -11315,6 +11807,7 @@ async function boot() {
     scene.environment = RENDER.roomEnv;
     scene.environmentIntensity = 0.8;
   } catch (e) { /* 環境光なしでも動く */ }
+  const plaza = pzPrepare(settings.theme).then(() => true, () => false);   // 広場パックは、ほかの準備と同時に読みこむ
   buildItemUI();
   bindInput(); bindSettings(); bindRules(); bindDecor();
   setTouchUI(isTouch);
@@ -11338,13 +11831,13 @@ async function boot() {
     }],
     [0.2, '材質を準備しています…', () => buildMaterials(renderer)],
     [0.28, '床と通路をつくっています…', () => { rasterBase(); buildFloorsCeilings(); }],
-    [0.42, 'お店をつくっています…', () => { for (const u of units) if (u.type === 'shop') buildShopShell(u); }],
-    [0.5, 'トイレと大型施設…', () => { for (const w of wcs) buildWcShell(w); for (const u of units) if (u.type === 'anchor') buildAnchorShell(u); }],
+    [0.42, 'お店をつくっています…', () => { for (const u of units) if (u.type === 'shop') { if (pzShop(u)) PZ_SHOPS.add(u.id); withTag(pzShop(u) ? 'P' : 'K', () => buildShopShell(u)); } }],
+    [0.5, 'トイレと大型施設…', () => withTag('K', () => { for (const w of wcs) buildWcShell(w); for (const u of units) if (u.type === 'anchor') buildAnchorShell(u); })],
     [0.58, '外まわりと吹き抜け…', () => { buildOuterWalls(); rasterVoidsAndSpecial(); buildRailings(); buildFixturesPublic(); }],
     [0.68, 'エスカレーターとエレベーター…', () => { buildEscalators(); buildElevators(); }],
     [0.78, 'お店の中を計算しています…', () => planInteriors()],
     [0.86, '組み立てています…', () => {
-      const meshes = finalizeBuilder(SB, staticGroup, matFor);
+      const meshes = finalizeBuilder(SB, staticGroup, matFor, 1);
       floorMeshes = meshes.filter((m) => m.userData.mat === 'tile');
       staticGroup.updateMatrixWorld(true);
       bakeFloorLight();
@@ -11352,14 +11845,16 @@ async function boot() {
     [0.92, 'お客さんを呼んでいます…', () => { buildCrowd(); buildSpray(); buildMapImages(); }],
     [0.94, '鬼の道順を計算しています…', () => { buildNav(); buildAgentMeshes(); }],
     [0.96, '仕上げ…', () => { applyQuality(); player.f = 1; player.x = PLAZA.cx; player.z = PLAZA.cz; updateInteriors(0, true); }],
-    [0.975, '館内を飾りつけています…', () => { buildTheme(); themeState.built = true; }],
+    [0.975, '館内を飾りつけています…', async () => { await Promise.race([plaza, new Promise((r) => setTimeout(r, 15000))]); buildTheme(); themeState.built = true; }],
     [0.99, '館内の光を計算しています…', () => { updateCrowd(0.016); captureEnvironment(); }],
   ];
   for (const [p, txt, fn] of steps) {
     setLoad(p - 0.05, txt);
     await nextFrame();
-    fn();
+    await fn();
   }
+  // 通信がおそくて間に合わなかった時は、届いてから差しかえる
+  plaza.then((ok) => { if (ok && !PZ.on) { buildTheme(); captureEnvironment(); } });
   crowdScatter(PLAZA.cx, PLAZA.cz, 0);
   setLoad(1, '準備OK！');
   state = 'title';
@@ -11405,6 +11900,7 @@ function loop() {
   if (TEX.stepA) { TEX.stepA.offset.y = (TEX.stepA.offset.y - belt * dt) % 1; TEX.stepB.offset.y = (TEX.stepB.offset.y + belt * dt) % 1; }
   updateSpray(dt);
   updateTheme(dt);
+  pzStepsMove(dt); pzLod(dt);
   renderFrame(dt);
 }
 
