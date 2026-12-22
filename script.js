@@ -317,7 +317,12 @@ function obox(B, mat, f, cx, cz, ux, uz, hl, hw, y0, y1, color, o) {
 // 2点を結ぶ細い棒（手すり用）
 function rod(B, mat, f, a, b, w, h, color) {
   const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
-  const L = Math.hypot(dx, dz) || 1e-6;
+  const L = Math.hypot(dx, dz);
+  // まっすぐ縦の棒は横向きの計算ができない（太さも面の向きも0になり、画面がこわれる）ので、細い箱で作る
+  if (L < 1e-4) {
+    if (Math.abs(dy) > 1e-6) box(B, mat, f, a[0] - w / 2, Math.min(a[1], b[1]), a[2] - w / 2, a[0] + w / 2, Math.max(a[1], b[1]), a[2] + w / 2, color, { ao: 1 });
+    return;
+  }
   const nx = -dz / L * w / 2, nz = dx / L * w / 2;
   const bt = B.b(mat, f, (a[0] + b[0]) / 2);
   const c = toLin(color);
@@ -330,7 +335,6 @@ function rod(B, mat, f, a, b, w, h, color) {
   face(bt, s2, [nx, 0, nz].map((v) => v / (w / 2)), c);
   const bo = [P(a, -1, -h / 2), P(b, -1, -h / 2), P(b, 1, -h / 2), P(a, 1, -h / 2)];
   face(bt, bo, [0, -1, 0], mulC(c, 0.7));
-  void dy;
 }
 // 平らな多角形（穴あき対応）
 function shapeFlat(B, mat, f, contour, holes, y, up, color, uvs) {
@@ -6257,7 +6261,7 @@ function patchSurface(mat, o) {
       .replace('#include <common>', `#include <common>
         varying vec3 vWPos; varying float vWNy;
         uniform sampler2D uLM; uniform vec3 uLMLv; uniform vec4 uLMBox; uniform vec3 uSunCol; uniform float uLMOn;
-        ${refl > 0 ? 'uniform sampler2D tRefl; uniform float uReflY; uniform float uReflOn; uniform float uReflStr; varying vec4 vReflUv;' : ''}
+        ${refl > 0 ? 'uniform sampler2D tRefl; uniform float uReflY; uniform float uReflOn; uniform float uReflStr; varying vec4 vReflUv;' + SAFE_COL : ''}
         float floorIndex() {
           if (vWNy < 0.85) return -1.0;
           if (abs(vWPos.y - uLMLv.x) < 0.035) return 0.0;
@@ -6289,7 +6293,7 @@ function patchSurface(mat, o) {
           float NdV = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
           float fres = 0.045 + 0.955 * pow(1.0 - NdV, 5.0);
           float lod = clamp(roughnessFactor * 7.0 + 0.6, 0.0, 6.0);
-          vec3 rc = textureLod(tRefl, ruv, lod).rgb;
+          vec3 rc = safeCol(textureLod(tRefl, ruv, lod).rgb);
           float k = clamp((fres * 0.85 + 0.1) * uReflStr * (1.2 - roughnessFactor * 1.7), 0.0, 0.7);
           outgoingLight = mix(outgoingLight, rc, k);
         }
@@ -6483,12 +6487,19 @@ function captureEnvironment() {
 }
 
 // ---- 後処理（隅の陰・光のにじみ・色の仕上げ） ----
+// こわれた色（計算できない値・明るすぎる値）を直す。1点でも残ると、光のにじみで大きな黒い四角に広がってしまう
+const SAFE_COL = `
+    float safeV(float v) { return (v > 0.0 && v < 60000.0) ? min(v, 64.0) : 0.0; }
+    vec3 safeCol(vec3 c) { return vec3(safeV(c.r), safeV(c.g), safeV(c.b)); }
+`;
 const GradeShader = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uVig: { value: 0.22 }, uGrain: { value: 0.022 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform float uVig; uniform float uGrain; varying vec2 vUv;
+    ${SAFE_COL}
     void main(){
       vec4 c = texture2D(tDiffuse, vUv);
+      c.rgb = safeCol(c.rgb);
       vec2 d = vUv - 0.5;
       float v = 1.0 - uVig * smoothstep(0.18, 0.85, dot(d, d) * 2.2);
       float n = fract(sin(dot(vUv * 1024.0 + fract(uTime) * 91.7, vec2(12.9898, 78.233))) * 43758.5453);
@@ -6529,6 +6540,9 @@ function buildComposer() {
   }
   if (q.bloom) {
     const b = new UnrealBloomPass(new THREE.Vector2(sz.x, sz.y), 0.38, 0.55, 2.0);
+    // にじみを作る前に、こわれた色を取りのぞく
+    const hp = b.materialHighPassFilter;
+    hp.fragmentShader = hp.fragmentShader.replace('void main() {', SAFE_COL + 'void main() {').replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = texture2D( tDiffuse, vUv ); texel = vec4( safeCol( texel.rgb ), 1.0 );');
     comp.addPass(b);
     RENDER.bloom = b;
   }
