@@ -75,9 +75,9 @@ def bench(S, x0, x1, z0, z1):
             zz = zc + sg * 0.33; S.tube('std', [(x, 0.43, zz - 0.17), (x, 0.60, zz - 0.17), (x, 0.635, zz - 0.13), (x, 0.635, zz + 0.13), (x, 0.60, zz + 0.17), (x, 0.43, zz + 0.17)], 0.013, 7, **STEEL)
 
 
-def planter_bench(S, x, z, R):
+def planter_bench(S, x, z, R, chunk='f0'):
     """通路の長い植え込み（両側がベンチ）。大きさ x±1.5 z±1.15"""
-    S.chunk = 'f0'; S.mode = 'vx'
+    S.chunk = chunk; S.mode = 'vx'
     S.box('std', x - 1.38, 0, z - 1.0, x + 1.38, 0.10, z + 1.0, col=0x2a2a2c, rough=0.6, skip='b')
     S.box('std', x - 1.5, 0.10, z - 0.47, x + 1.5, 0.66, z + 0.47, bv=0.03, skip='', **WT)
     S.box('std', x - 1.40, 0.655, z - 0.37, x + 1.40, 0.664, z + 0.37, col=0x3a2c22, rough=1.0, skip='b')

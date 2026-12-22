@@ -4,6 +4,7 @@ import bpy, json, gzip, os, sys, time
 from bake import *
 
 LW, LH, PAD = 2048, 4096, 3
+REF, NS, CLIP, LMAX, ADJ, FILL = 9, 9, None, 1.8, None, 0      # ひな形の光の調べ方：全部の頂点を見る数・のこりで見る頂点の数・明るすぎる点の上限（モールで変える）
 PW = 1024
 MODES = ('lm', 'vx', 'no')
 
@@ -171,14 +172,14 @@ def bake(S, theme, out, spp_l=48, spp_v=96, what='lv', div=2):
         if gi:                      # ひな形：見本は全部の頂点、のこりは12点だけ調べる
             Qi, Ni, inv_i = probes(gi); use = []; rng = np.random.default_rng(3)
             for ik, n0, m, nk in gi['info']:
-                ref = set(rng.permutation(m)[:9].tolist())
-                for j in range(m): use.append(n0 + j * nk + (np.arange(nk) if j in ref else rng.integers(0, nk, min(nk, 9))))
+                ref = set(rng.permutation(m)[:REF].tolist())
+                for j in range(m): use.append(n0 + j * nk + (np.arange(nk) if j in ref else rng.integers(0, nk, min(nk, NS))))
             use = np.concatenate(use); ui, back = np.unique(inv_i[use], return_inverse=True); Q = np.concatenate([Q, Qi[ui]]); N = np.concatenate([N, Ni[ui]])
         a = probe_bake(Q, N, spp_v); np.save(f'{out}/vx_{theme}.npy', smooth(Q[:nv], N[:nv], a[:nv])[inv].astype(np.float16))
         if gi:
             full = np.full((len(gi['P']), 3), np.nan, np.float32); full[use] = a[nv:][back]; res = {}
             for ik, n0, m, nk in gi['info']:
-                A = full[n0:n0 + m * nk].reshape(m, nk, 3); mean = np.nanmean(A, 1); res['i|' + '|'.join(ik)] = mean.astype(np.float16)
+                A = full[n0:n0 + m * nk].reshape(m, nk, 3); mean = np.nanmean(A if CLIP is None else np.minimum(A, CLIP), 1); res['i|' + '|'.join(ik)] = mean.astype(np.float16)
                 with np.errstate(all='ignore'):
                     ref = np.isfinite(A[..., 0]).mean(1) > .9; A = A[ref]; mean = np.minimum(np.nanmean(A, 1), 1.5); A = np.minimum(A, 2.5 * mean[:, None] + .1); rel = np.nansum(np.nanmean(A, 2), 0) / np.maximum(np.nansum(np.where(np.isnan(A[..., 0]), 0, mean.mean(1)[:, None]), 0), 1e-4)
                 res.setdefault('r|' + ik[2], []).append((m, rel))
@@ -215,11 +216,12 @@ def write(path, head, blobs):
     open(path, 'wb').write(z); print(os.path.basename(path), len(raw) // 1024, 'KB →', len(z) // 1024, 'KB', flush=True)
 
 
-def export(S, out, bk, themes=('green', 'xmas'), scale=1):
+def export(S, out, bk, themes=('green', 'xmas'), scale=1, skip=(), extra=None, tune=None):
+    """skip=ほかのパックにあるひな形（書き出さない） extra=おまけの情報 tune=床などの明るさの調整 [(名前, 上限, 色)]"""
     from PIL import Image
     os.makedirs(out, exist_ok=True); lay = layout(S.charts)
-    keys = [k for k in S.b if S.b[k].n and k[3] in MODES]; used = {}
-    for ik in S.insts: used.setdefault(ik[2], set()).add(ik[1])
+    keys = [k for k in S.b if S.b[k].n and k[3] in MODES and k[0][1:] not in skip]; used = {}
+    for ik in [k for k in S.insts if k[0][0] != '~']: used.setdefault(ik[2], set()).add(ik[1])
     where = lambda k: k[1] if k[0][0] != '@' else (list(used.get(k[0][1:], [None]))[0] if len(used.get(k[0][1:], [])) == 1 else 'all' if k[0][1:] in used else None)   # ひな形は、使うテーマのファイルに入れる
     order = {'all': 0, 'green': 1, 'xmas': 2}; keys.sort(key=lambda k: (order[k[1]], k[0], k[2], k[3]))
     for part in ('all', 'green', 'xmas'):
@@ -236,9 +238,10 @@ def export(S, out, bk, themes=('green', 'xmas'), scale=1):
             if k[3] == 'lm': blobs['lm'].append(planes(np.round(lm_uv(L, lay) * 65535).astype(np.uint16)))
             blobs['idx'].append(planes(I.reshape(-1).astype(np.uint32))); head['meshes'].append(h)
         head['insts'] = []; blobs['mat'] = []; blobs['tint'] = []
-        for ik, L in S.insts.items():
+        for ik, L in [(k, v) for k, v in S.insts.items() if k[0][0] != '~']:
             if ik[1] != part: continue
             A = np.array(L, np.float32); head['insts'].append(dict(c=ik[0], p=ik[2], n=len(A))); blobs['mat'].append(A[:, :12].astype('<f4').tobytes()); blobs['tint'].append(planes(np.round(np.sqrt(A[:, 12:15].clip(0, 1)) * 255).astype(np.uint8)))
+        if part == 'all' and extra: head.update(extra)
         head['points'] = [[round(float(q), 3) for q in p[1:5]] + [p[5], p[6]] for p in S.points if p[0] == part]
         write(f'{out}/{part}.bin', head, [x for q in blobs for x in blobs[q]])
     for t in themes:
@@ -258,10 +261,14 @@ def export(S, out, bk, themes=('green', 'xmas'), scale=1):
                             if q[0] == k[0] and q[2] not in NOBAKE: o += S.b[q].n
                         r = np.nan_to_num(z['r|' + k[0][1:]].astype(np.float32), nan=1); a = max(float(r.mean()), 1e-3); r = a * np.maximum(r / a, .05) ** (.4 if k[0][1:3] == 'g_' else .8); r = r[o:o + S.b[k].n];        # つるした服は、となりと重なった所が黒くなりすぎないように差をゆるめる
                         L.append(planes(np.round(np.sqrt(np.nan_to_num(r, nan=1).clip(0, 4) / 4) * 255).astype(np.uint8)[:, None]))
-                for ik in S.insts:
-                    if ik[1] == part: q = z.get('i|' + '|'.join(ik)); L.append(planes(np.round(enc_l(lift(soft(q.astype(np.float32), 1.1), .68 if ik[0][0] == 's' else 1) * (sg if ik[0][0] == 's' else 1) if q is not None else np.ones((len(S.insts[ik]), 3))) * 255).astype(np.uint8)))
+                for ik in [k for k in S.insts if k[0][0] != '~']:
+                    if ik[1] == part: q = z.get('i|' + '|'.join(ik)); q = ADJ(ik[2], np.array(S.insts[ik])[:, 9:12], q.astype(np.float32)) if ADJ and q is not None else q; L.append(planes(np.round(enc_l(lift(soft(q.astype(np.float32), 1.1), .68 if ik[0][0] == 's' else 1) * (sg if ik[0][0] == 's' else 1) if q is not None else np.ones((len(S.insts[ik]), 3))) * 255).astype(np.uint8)))
+        for k in ('pbU', 'pbS'):      # 店内の明るさの格子（モールだけ）
+            g = [z['i|' + '|'.join(ik)] for ik in S.insts if ik[2] == k]
+            if g: L.append(planes(np.round(enc_l(soft(np.nan_to_num(np.concatenate(g).astype(np.float32)), 1.3)) * 255).astype(np.uint8)))
         write(f'{out}/light_{t}.bin', dict(v=1), L)
-        a = soft(np.load(f'{bk}/lm_{t}.npy').astype(np.float32) + (np.load(f'{bk}/sun_{t}.npy') if os.path.exists(f'{bk}/sun_{t}.npy') else 0), 1.8)
-        for nm, m, g in (('floor0', 1.05, (1, 1, 1)), ('floor1', *((1.8, (1, 1, 1)) if t == 'xmas' else (.75, (.80, .78, .74)))), ('floor2', *((1.8, (1.42, 1.36, 1.26)) if t == 'xmas' else (.75, (.64, .62, .58))))):      # 1階の床は白く飛びすぎないように、夜の3階の床は暗くなりすぎないように
+        a = soft(np.load(f'{bk}/lm_{t}.npy').astype(np.float32) + (np.load(f'{bk}/sun_{t}.npy') if os.path.exists(f'{bk}/sun_{t}.npy') else 0), LMAX)
+        if FILL: a *= 1 + FILL * np.exp(-(a.max(-1, keepdims=True) / .4) ** 2)      # 暗い天井などを少し持ち上げる
+        for nm, m, g in tune(t) if tune else (('floor0', 1.05, (1, 1, 1)), ('floor1', *((1.8, (1, 1, 1)) if t == 'xmas' else (.75, (.80, .78, .74)))), ('floor2', *((1.8, (1.42, 1.36, 1.26)) if t == 'xmas' else (.75, (.64, .62, .58))))):      # 1階の床は白く飛びすぎないように、夜の3階の床は暗くなりすぎないように
             x, y, rot, D = lay[S.shared[nm]]; w, h = [math.ceil(q * D) + PAD for q in S.charts[S.shared[nm]][:2]][::-1 if rot else 1]; r = np.s_[max(0, y - PAD):y + h, max(0, x - PAD):x + w]; a[r] = soft(a[r] * np.array(g, np.float32), m)
         a = enc_l(a); im = Image.fromarray(np.round(a * 255).clip(0, 255).astype(np.uint8)); im.save(f'{out}/lm_{t}.webp', quality=88, method=5); print('lm', t, os.path.getsize(f'{out}/lm_{t}.webp') // 1024, 'KB')

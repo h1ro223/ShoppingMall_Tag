@@ -427,11 +427,11 @@ def esc_prof(p, rise):
     return (p - ESC_FLAT) / (ESC_LEN - 2 * ESC_FLAT) * rise
 
 
-def escalators(S):
-    for s in (P1, P2):
+def escalators(S, sites=None, chunk=None):
+    for s in sites or (P1, P2):
         for fr in (0, 1):
-            y0 = LEVEL[fr]; rise = LEVEL[fr + 1] - y0; uz = s['uz']; S.chunk = 'esc'
-            W = lambda p, q, y: (s['sx'] - uz * q, y0 + y, s['sz'] + uz * p)
+            y0 = LEVEL[fr]; rise = LEVEL[fr + 1] - y0; ux, uz = s.get('ux', 0), s['uz']; nx, nz = -uz, ux; S.chunk = chunk(s, fr) if chunk else 'esc'
+            W = lambda p, q, y: (s['sx'] + ux * p + nx * q, y0 + y, s['sz'] + uz * p + nz * q)
             ps = [0, ESC_FLAT - 0.25, ESC_FLAT, ESC_FLAT + 0.25] + list(np.linspace(2.6, 11.4, 6)) + [ESC_LEN - ESC_FLAT - 0.25, ESC_LEN - ESC_FLAT, ESC_LEN - ESC_FLAT + 0.25, ESC_LEN]
             sm = lambda p: (esc_prof(p - 0.18, rise) + esc_prof(p, rise) + esc_prof(p + 0.18, rise)) / 3 if 0.3 < p < 13.7 else esc_prof(p, rise)
             line = lambda q, h: [W(p, q, sm(p) + h) for p in ps]
@@ -441,7 +441,7 @@ def escalators(S):
                 Q = q * ESC_HW; S.mode = 'lm'
                 for i in range(len(ps) - 1):
                     a, b = ps[i], ps[i + 1]
-                    S.quad('std', [W(a, Q, sm(a) - 1.0), W(b, Q, sm(b) - 1.0), W(b, Q, sm(b) + 0.02), W(a, Q, sm(a) + 0.02)], (-uz * q, 0, 0), col=0xeceae6, rough=0.38)
+                    S.quad('std', [W(a, Q, sm(a) - 1.0), W(b, Q, sm(b) - 1.0), W(b, Q, sm(b) + 0.02), W(a, Q, sm(a) + 0.02)], (nx * q, 0, nz * q), col=0xeceae6, rough=0.38)
                 S.mode = 'vx'
                 S.sweep('std', line(Q, 0), [(-0.012, -0.98), (0.012, -0.98), (0.012, -0.93), (-0.012, -0.93)], **STEEL)
                 S.sweep('std', line(Q, 0), [(-0.006, -0.30), (0.006, -0.30), (0.006, -0.28), (-0.006, -0.28)], **STEEL)
@@ -449,8 +449,8 @@ def escalators(S):
             for i in range(len(ps) - 1):
                 a, b = ps[i], ps[i + 1]
                 S.quad('std', [W(a, -ESC_HW, sm(a) - 1.0), W(b, -ESC_HW, sm(b) - 1.0), W(b, ESC_HW, sm(b) - 1.0), W(a, ESC_HW, sm(a) - 1.0)], (0, -1, 0), col=0xeceae6, rough=0.5)
-            S.quad('std', [W(0, -ESC_HW, -1), W(0, ESC_HW, -1), W(0, ESC_HW, 0.02), W(0, -ESC_HW, 0.02)], (0, 0, -uz), col=0xeceae6, rough=0.4)
-            S.quad('std', [W(14, -ESC_HW, rise - 1), W(14, ESC_HW, rise - 1), W(14, ESC_HW, rise + 0.02), W(14, -ESC_HW, rise + 0.02)], (0, 0, uz), col=0xeceae6, rough=0.4)
+            S.quad('std', [W(0, -ESC_HW, -1), W(0, ESC_HW, -1), W(0, ESC_HW, 0.02), W(0, -ESC_HW, 0.02)], (-ux, 0, -uz), col=0xeceae6, rough=0.4)
+            S.quad('std', [W(14, -ESC_HW, rise - 1), W(14, ESC_HW, rise - 1), W(14, ESC_HW, rise + 0.02), W(14, -ESC_HW, rise + 0.02)], (ux, 0, uz), col=0xeceae6, rough=0.4)
             S.mode = 'no'
             for q in (-0.9, 0.9): S.sweep('glow', line(q, -1.012), [(-0.035, 0), (0.035, 0)], prof_closed=False, col=(2.6, 2.3, 1.9), side=1)
             for p in (4, 7, 10):
@@ -463,7 +463,7 @@ def escalators(S):
                 gp = [0.42] + [p for p in ps if 0.6 < p < 13.4] + [13.58]
                 for i in range(len(gp) - 1):
                     a, b = gp[i], gp[i + 1]
-                    S.quad('glass', [W(a, q, sm(a) + 0.15), W(b, q, sm(b) + 0.15), W(b, q, sm(b) + 0.97), W(a, q, sm(a) + 0.97)], (uz, 0, 0), col=0xffffff)
+                    S.quad('glass', [W(a, q, sm(a) + 0.15), W(b, q, sm(b) + 0.15), W(b, q, sm(b) + 0.97), W(a, q, sm(a) + 0.97)], (-nx, 0, -nz), col=0xffffff)
                 S.mode = 'vx'
                 S.mode = 'no'
                 for e in ((-1, 1) if q == 0 else (1,) if q < 0 else (-1,)):      # 足もとの光のすじ（乗る側だけ）
@@ -477,7 +477,7 @@ def escalators(S):
                 for sg, gx in ((-1, 0.42), (1, 13.58)):       # 丸い端のガラス
                     base = sm(0 if sg < 0 else 14); c = W(gx, q, base + mid); arc = [W(gx + sg * math.sin(t) * 0.36, q, base + mid - math.cos(t) * 0.36) for t in np.linspace(0, math.pi, 9)]
                     P = [c] + arc; S.mode = 'no'
-                    S.raw('glass', P, np.tile([uz, 0, 0], (10, 1)), None, [[0, i, i + 1] for i in range(1, 9)]); S.mode = 'vx'
+                    S.raw('glass', P, np.tile([-nx, 0, -nz], (10, 1)), None, [[0, i, i + 1] for i in range(1, 9)]); S.mode = 'vx'
             # くし板・乗り口の床板
             for p0, p1, h in ((0.0, 0.42, 0.0), (13.58, 14.0, rise)):
                 for q in (-0.85, 0.85):

@@ -101,6 +101,7 @@ def lights(S, theme, k=1.0):
             else:
                 d = bpy.data.lights.new('l', 'AREA'); d.shape = 'RECTANGLE'; d.size = l['size']; d.size_y = l['size2'] or l['size']; d.energy = l['power'] * k; d.spread = math.radians(170)
             d.color = l['col']; memo[key] = d
+            if len(S.lights) > 5000: d.cycles.use_multiple_importance_sampling = False      # 照明がとても多い時は、これを切らないと計算が何十倍も遅くなる
         ob = bpy.data.objects.new('l', memo[key]); bpy.context.collection.objects.link(ob)
         ob.location = (l['pos'][0], -l['pos'][2], l['pos'][1])
         dv = Vector((l['dir'][0], -l['dir'][2], l['dir'][1])).normalized()
