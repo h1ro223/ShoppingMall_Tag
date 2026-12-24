@@ -3181,7 +3181,7 @@ function themeShops(T, X) {
     bx('decal', x0 + 0.34, yc - 0.2, x1 - 0.34, yc - 0.16, 0.07, 0.1, T.trim2, { ao: 1 });
     // ひさし（食べ物の店と、一部の店）
     const food = u.tpl === 'cafe' || u.tpl === 'sweets' || u.tpl === 'restaurant';
-    if (food || H === 1) {
+    if (food || H === 1) withMall(() => {      // ひさし・窓の絵・入口のマットは、モール全体のパックがある時も残す
       const a = x0 + 0.95, b = x1 - 0.4, n = Math.max(4, Math.round((b - a) / 0.42)), y1 = y0 + STORE_H - 0.03, y2 = y1 - 0.42, d = 0.92;
       const ca = X ? (i % 2 ? 0xc3202e : 0x1f7a45) : food ? 0xd9824a : area, bt = TB.b('lam', 0, cx);
       const nl = Math.hypot(0.42, d - 0.09), nv = [0, (d - 0.09) / nl, -s * 0.42 / nl];
@@ -3190,19 +3190,21 @@ function themeShops(T, X) {
         face(bt, [[p, y1, zb(0.09)], [q, y1, zb(0.09)], [q, y2, zb(d)], [p, y2, zb(d)]], nv, c); face(bt, [[p, y1 - 0.02, zb(0.09)], [q, y1 - 0.02, zb(0.09)], [q, y2 - 0.02, zb(d)], [p, y2 - 0.02, zb(d)]], [0, -nv[1], -nv[2]], mulC(c, 0.75));
         for (const [sg, oo] of [[1, 0], [-1, 0.012]]) face(bt, [[p, y2, zb(d - oo)], [q, y2, zb(d - oo)], [q - 0.05, y2 - 0.17, zb(d - oo)], [p + 0.05, y2 - 0.17, zb(d - oo)]], [0, 0, -s * sg], mulC(c, sg > 0 ? 0.95 : 0.7));
       }
+      const n0 = LP.a.length;
       if (X) for (let k = 0; k <= n * 2; k++) light(lerp(a, b, k / n / 2), y2 - 0.2, zb(d), 0.09, k % 2 ? 0xffd9a0 : 0xff6a5a, 1);
-    }
+      if (!pzShop(u) && !pzIn(cx, zb(d))) LP.keep.push(...LP.a.splice(n0));      // ひさしの電球は、パックの差しかえで消えないようによけておく
+    });
     // リース（Aは花のリース）と、窓の絵
     const fh = yc - (y0 + STORE_H), wS = u.major ? Math.min(u.W * 0.62, 6.4) : clamp(u.W * 0.6, 2.4, 4.2), wx = Math.min(wS / 2 + 0.62, u.W / 2 - 0.75);
     if (u.W > 5.5) for (const sg of [-1, 1]) picQuad('deco', DUV.round(0), cx + sg * wx, y0 + STORE_H + Math.min(fh * 0.5, 1.1), zb(0.23), 0, -s, 0.95, 0.95);
     const gz = zf + s * 0.005;
-    for (const [a, b] of [[x0 + 0.36, x0 + u.doorU0 - 0.06], [x0 + u.doorU1 + 0.06, x1 - 0.36]]) {
+    withMall(() => { for (const [a, b] of [[x0 + 0.36, x0 + u.doorU0 - 0.06], [x0 + u.doorU1 + 0.06, x1 - 0.36]]) {
       const w = b - a; if (w < 0.7) continue;
       const m = Math.max(1, Math.round(w / 2.1));
       for (let k = 0; k < m; k++) { const ww = w / m, c = a + (k + 0.5) * ww; picQuad('deco', DUV.win(0), c, y0 + 0.12 + ww * 0.25, gz, 0, -s, ww, ww * 0.5); if (settings.quality !== 'low' && (X || k % 2 === 0)) picQuad('deco', DUV.win(1), c, y0 + STORE_H - 0.08 - ww * 0.25, gz, 0, -s, ww, ww * 0.5); }
-    }
+    } });
     // 入口のマット
-    face(TB.b('doormat', 0, cx), [[x0 + u.doorU0 + 0.2, y0 + 0.012, zb(0.25)], [x0 + u.doorU1 - 0.2, y0 + 0.012, zb(0.25)], [x0 + u.doorU1 - 0.2, y0 + 0.012, zb(1.15)], [x0 + u.doorU0 + 0.2, y0 + 0.012, zb(1.15)]], [0, 1, 0], X ? 0x1f6b3f : area, [[0, 0], [2, 0], [2, 0.6], [0, 0.6]]);
+    withMall(() => face(TB.b('doormat', 0, cx), [[x0 + u.doorU0 + 0.2, y0 + 0.012, zb(0.25)], [x0 + u.doorU1 - 0.2, y0 + 0.012, zb(0.25)], [x0 + u.doorU1 - 0.2, y0 + 0.012, zb(1.15)], [x0 + u.doorU0 + 0.2, y0 + 0.012, zb(1.15)]], [0, 1, 0], X ? 0x1f6b3f : area, [[0, 0], [2, 0], [2, 0.6], [0, 0.6]]));
   }
   PTAG = '';
 }
@@ -3543,7 +3545,7 @@ function buildTheme() {
   disposeTheme();
   PZ.old = PZ.old.filter((m) => m.userData.pz === 1); ML.old = ML.old.filter((m) => m.userData.pz === 1);
   pzApply(settings.theme); mlApply(settings.theme);
-  TB = new ThemeBuilder(true); LP.a = [];
+  TB = new ThemeBuilder(true); LP.a = []; LP.keep = [];
   themeFloors(T); themeCeilings(T); themeColumns(T, X); themeWalls(T, X); themeArches(T, X); themeShops(T, X); themeRails(T, X); themeVoids(T, X); themeGreens(T, X); withMall(() => themeOutdoor(X));
   if (X) plazaXmas(T); else plazaGreen(T);
   s.group = new THREE.Group();
@@ -3551,6 +3553,7 @@ function buildTheme() {
   TB = null;
   if (PZ.on) LP.a = LP.a.filter((p) => !pzIn(p[0], p[2]) || (p[0] < 166.2 && p[1] > 3 && p[2] > 23.2 && p[2] < 28.8) || p[2] > 86.4 || (p[2] < 21.6 && (p[1] > 6 || p[0] > 210))).concat(pzPart(settings.theme));
   if (ML.on) LP.a = LP.a.filter((p) => pzIn(p[0], p[2]) || !mlIn(p[0], p[2])).concat(mlPart(settings.theme));
+  LP.a = LP.a.concat(LP.keep);
   scene.add(s.group); s.group.updateMatrixWorld(true);
   s.lights = buildLights(); if (s.lights) { s.lights.layers.enable(2); scene.add(s.lights); }
   if (X) { s.snow = buildSnow(); scene.add(s.snow); s.train = buildTrain(); scene.add(s.train); updateTrain(0); }
